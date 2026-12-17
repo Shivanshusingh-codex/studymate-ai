@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StudyMate AI</title>
+    <link rel="stylesheet" href="./css/style.css">
+    <link rel="icon" href="favicon.ico" type="image/x-icon">
+    <link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css">
+</head>
+<body>
+
+    <div class="app-shell">
+
+        <aside class="sidebar" id="sidebar">
+            <div class="brand">
+                <div class="brand-icon">✦</div>
+                <h2>StudyMate AI</h2>
+            </div>
+
+            <button class="new-chat-button" id="newChatButton">
+                + New Chat
+            </button>
+
+            <input type="search" id="searchInput"
+                placeholder="Search conversations...">
+
+            <h4>RECENT CHATS</h4>
+            <div id="historyList"></div>
+        </aside>
+
+        <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+        <main class="main-panel">
+          
+            <header class="chat-header">
+                <button
+                    id="sidebarToggle"
+                    type="button"
+                    aria-label="Open navigation menu"
+                    aria-expanded="false"
+                >
+                    ☰
+                </button>
+
+                <h3>StudyMate AI</h3>
+
+                <div class="connection-status" id="connectionStatus">
+                    <span class="status-dot"></span>
+                    <span class="status-text">Checking...</span>
+                </div>
+
+                <div class="profile-avatar">S</div>
+            </header>
+
+            <section class="conversation" id="conversationArea">
+
+                <div class="welcome-screen" id="welcomeScreen">
+                    <div class="welcome-icon">✦</div>
+
+                    <h1>What are we learning today?</h1>
+
+                    <p>
+                        Your personal AI study assistant.
+                        Ask questions, understand concepts and learn better.
+                    </p>
+
+                    
+                    <div class="suggestion-grid">
+
+                        <button class="suggestion-card"
+                            data-prompt="Explain photosynthesis in simple English.">
+
+                            <span class="suggestion-icon">📚</span>
+
+                            <span class="suggestion-content">
+                                <strong>Explain a concept</strong>
+                                <small>Understand difficult topics step by step.</small>
+                            </span>
+                        </button>
+
+                        <button class="suggestion-card"
+                            data-prompt="Create a 7-day study plan for my exams.">
+
+                            <span class="suggestion-icon">📅</span>
+
+                            <span class="suggestion-content">
+                                <strong>Create a study plan</strong>
+                                <small>Organize your daily preparation.</small>
+                            </span>
+                        </button>
+
+                        <button class="suggestion-card"
+                            data-prompt="Quiz me on basic C programming.">
+
+                            <span class="suggestion-icon">🧠</span>
+
+                            <span class="suggestion-content">
+                                <strong>Practice with a quiz</strong>
+                                <small>Test your knowledge with questions.</small>
+                            </span>
+                        </button>
+
+                        <button class="suggestion-card"
+                            data-prompt="Explain loops in C with examples.">
+
+                            <span class="suggestion-icon">💻</span>
+
+                            <span class="suggestion-content">
+                                <strong>Learn with examples</strong>
+                                <small>Understand programming with examples.</small>
+                            </span>
+                        </button>
+
+                    </div>
+
+                </div>
+
+                <div class="message-list" id="messageList"></div>
+                <button
+                    type="button"
+                    id="latestResponseButton"
+                    class="latest-response-button"
+                    aria-label="Scroll to latest response"
+                >
+                    ↓ Latest response
+                </button>
+            </section>
+
+            <footer class="composer-area">
+                <form id="chatForm" class="composer">
+
+                    <!-- PDF Upload Button -->
+                    <button type="button" id="attachButton" title="Upload PDF">
+                        +
+                    </button>
+
+                    <!-- Hidden PDF Input -->
+                    <input
+                        type="file"
+                        id="pdfInput"
+                        accept=".pdf,application/pdf"
+                        hidden
+                    >
+
+                    <textarea id="messageInput"
+                        placeholder="Ask anything about your studies..."
+                        rows="1"></textarea>
+
+                    <button type="submit" id="sendButton" disabled>
+                        ↑
+                    </button>
+
+                </form>
+
+                <p class="disclaimer">
+                    StudyMate AI can make mistakes. Verify important information.
+                </p>
+            </footer>
+
+        </main>
+    </div>
+
+    
+
+<!-- Markdown Renderer -->
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+
+<!-- HTML Sanitizer -->
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
+
+<!-- Highlight.js Theme -->
+<link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css"
+>
+
+<!-- Highlight.js Library -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+
+
+<!-- StudyMate AI JavaScript -->
+<script src="js/storage.js"></script>
+<script src="js/chat.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+
+
+
+
+</body>
+</html>

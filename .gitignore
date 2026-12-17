@@ -39,3 +39,39 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Dependencies
+node_modules/
+
+# Secret environment variables
+.env
+backend/.env
+
+# Debug logs
+*.log
+
+
+
+# Dependencies
+node_modules/
+backend/node_modules/
+
+# Environment variables and API keys
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+
+# Build output
+.next/
+dist/
+build/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Operating system
+.DS_Store
+Thumbs.db
