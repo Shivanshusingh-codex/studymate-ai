@@ -2,13 +2,13 @@ StudyMate AI
 
 An AI-powered study assistant designed to make learning easier, smarter, and more productive.
 
-StudyMate AI is an educational AI application that helps students understand concepts, ask questions, and interact with their study materials using artificial intelligence.
+StudyMate AI helps students understand concepts, ask questions, and interact with their study materials using Google's Gemini AI.
 
 Features
 
 AI Chat: Ask questions and receive AI-generated responses.
 
-Streaming Responses: View AI responses as they are generated.
+Streaming Responses: View responses as they are generated.
 
 Chat History: Create, switch between, and delete conversations.
 
@@ -18,7 +18,9 @@ Stop Generation: Stop an AI response while it is being generated.
 
 PDF Upload: Upload PDF study materials.
 
-PDF Text Extraction: Extract text from PDFs, including scanned documents using OCR.
+PDF Text Extraction: Extract text from normal PDFs.
+
+OCR Support: Extract text from scanned PDFs using Tesseract.js.
 
 Document-Based Questions: Ask questions about uploaded PDF documents.
 
@@ -48,6 +50,8 @@ PDF.js
 
 Tesseract.js
 
+@napi-rs/canvas
+
 dotenv
 
 CORS
@@ -60,21 +64,22 @@ studymate-ai/
 │   ├── server.js
 │   ├── package.json
 │   ├── package-lock.json
-│   └── .env
+│   └── .env              (Create locally)
 │
 ├── studymate-ai-vanilla/
 │   ├── index.html
+│   ├── assets/
 │   ├── css/
 │   │   └── style.css
-│   ├── js/
-│   │   ├── app.js
-│   │   ├── chat.js
-│   │   ├── storage.js
-│   │   └── ui.js
-│   └── backend/
+│   └── js/
+│       ├── app.js
+│       ├── chat.js
+│       ├── storage.js
+│       └── ui.js
 │
-├── app/
+├── app/                  (Next.js experiment)
 ├── package.json
+├── package-lock.json
 ├── README.md
 └── .gitignore
 
@@ -97,11 +102,15 @@ npm install
 
 Create a .env file inside the backend folder.
 
-Add your Gemini API key using the environment variable name expected by server.js.
+Add your Gemini API key:
+
+GEMINI_API_KEY=your_gemini_api_key
 
 Never upload your actual API key to GitHub.
 
 5. Start the backend
+
+From the backend directory, run:
 
 npm run dev
 
@@ -113,29 +122,45 @@ http://localhost:5000
 
 Open the studymate-ai-vanilla folder in VS Code.
 
-Use the Live Server extension to open index.html.
+Open index.html.
 
-The frontend will usually run at:
+Use the VS Code Live Server extension.
 
-http://127.0.0.1:5500
+The frontend will usually run at http://127.0.0.1:5500.
 
-AI Integration
-
-StudyMate AI uses Google's Gemini API to generate AI responses.
-
-The backend communicates with Gemini and streams responses to the frontend.
+Keep the backend terminal running while using the application.
 
 PDF Processing
 
-The application supports PDF uploads and document-based questions.
+StudyMate AI supports PDF uploads and document-based questions.
 
 It uses:
 
-PDF.js for extracting text from PDFs.
+PDF.js: Extracts selectable text from PDF documents.
 
-Tesseract.js for OCR-based text recognition.
+Tesseract.js: Performs OCR on scanned PDF pages.
 
-Canvas for rendering PDF pages during OCR processing.
+Canvas: Renders PDF pages for OCR processing.
+
+AI Integration
+
+StudyMate AI uses Google's Gemini API.
+
+The Express backend sends user questions and conversation context to Gemini and streams generated responses to the frontend.
+
+Security
+
+Store API keys in the local .env file.
+
+Never commit .env files or expose API keys publicly.
+
+Keep environment files excluded through .gitignore.
+
+Current Project Status
+
+Under Development
+
+The application currently supports AI chat, streaming responses, conversation history, PDF uploads, document-based questions, and OCR for scanned PDFs.
 
 Future Improvements
 
@@ -152,12 +177,6 @@ Study notes and summaries
 Quiz generation
 
 Deployment and mobile-friendly improvements
-
-Project Status
-
-Currently under development.
-
-More features and improvements will be added over time.
 
 Author
 
