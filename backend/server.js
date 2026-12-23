@@ -16,6 +16,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { createWorker } = require("tesseract.js");
 const { createCanvas } = require("@napi-rs/canvas");
+const db = require("./database/db");
 
 
 // Initialize Express
@@ -48,8 +49,6 @@ const upload = multer({
 });
 
 
-// Store extracted document data by chat ID.
-const uploadedDocuments = new Map();
 
 // Store original PDF files on the server.
 const PDF_STORAGE_DIR = path.join(__dirname, "uploads", "pdfs");
@@ -57,6 +56,38 @@ const PDF_STORAGE_DIR = path.join(__dirname, "uploads", "pdfs");
 fs.mkdirSync(PDF_STORAGE_DIR, { recursive: true });
 
 const MAX_EXTRACTED_CHARACTERS = 100000;
+
+// Register a chat in SQLite if it does not already exist.
+function ensureChatExists(chatId) {
+    const now = new Date().toISOString();
+
+    db.prepare(`
+        INSERT OR IGNORE INTO chats (
+            chat_id,
+            title,
+            created_at,
+            updated_at
+        )
+        VALUES (?, ?, ?, ?)
+    `).run(chatId, "New Chat", now, now);
+}
+
+// Retrieve the latest uploaded PDF for a chat.
+function getUploadedDocument(chatId) {
+    if (!chatId) return null;
+
+    return db.prepare(`
+        SELECT
+            document_id AS documentId,
+            file_name AS fileName,
+            extracted_text AS text,
+            page_count AS pageCount
+        FROM documents
+        WHERE chat_id = ?
+        ORDER BY id DESC
+        LIMIT 1
+    `).get(chatId);
+}
 
 // Middleware
 app.use(cors());
@@ -324,6 +355,9 @@ app.post(
                 });
             }
 
+            // Ensure the chat exists before saving its PDF.
+            ensureChatExists(chatId);
+
             // Generate a unique ID for this PDF.
             const documentId = crypto.randomUUID();
 
@@ -338,13 +372,26 @@ app.post(
                 req.file.buffer
             );
 
-            // Store extracted text for AI context.
-            uploadedDocuments.set(chatId, {
+            // Save PDF information and extracted text in SQLite.
+            db.prepare(`
+                INSERT INTO documents (
+                    document_id,
+                    chat_id,
+                    file_name,
+                    file_path,
+                    extracted_text,
+                    page_count
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+            `).run(
                 documentId,
-                fileName: req.file.originalname,
-                text: result.text,
-                pageCount: result.pageCount
-            });
+                chatId,
+                req.file.originalname,
+                pdfPath,
+                result.text,
+                result.pageCount
+            );
+
 
             console.log("PDF uploaded:", {
                 chatId,
@@ -532,20 +579,23 @@ app.post("/api/chat", async (req, res) => {
             contents: finalConversation,
 
             config: {
-            systemInstruction: uploadedDocuments.has(chatId)
-                ? SYSTEM_INSTRUCTION +
-                "\n\nSTUDY DOCUMENT CONTEXT:\n" +
-                "The student has uploaded a document named: " +
-                uploadedDocuments.get(chatId).fileName +
-                "\nUse the following extracted text to answer questions " +
-                "about the document. Base document-specific answers " +
-                "on its contents. If information is not present, " +
-                "say so honestly.\n\n" +
-                uploadedDocuments.get(chatId).text
-                : SYSTEM_INSTRUCTION,
+            systemInstruction: (() => {
+                const uploadedDocument = getUploadedDocument(chatId);
 
-            temperature: 0.7,
-            maxOutputTokens: 2048
+                if (!uploadedDocument) {
+                    return SYSTEM_INSTRUCTION;
+                }
+
+                return SYSTEM_INSTRUCTION +
+                    "\n\nSTUDY DOCUMENT CONTEXT:\n" +
+                    "The student has uploaded a document named: " +
+                    uploadedDocument.fileName +
+                    "\nUse the following extracted text to answer questions " +
+                    "about the document. Base document-specific answers " +
+                    "on its contents. If information is not present, " +
+                    "say so honestly.\n\n" +
+                    uploadedDocument.text;
+            })(),
         }
         });
 
@@ -637,7 +687,7 @@ app.post("/api/chat/stream", async (req, res) => {
         // ADD UPLOADED PDF AS AI CONTEXT
         // ============================================
 
-        const uploadedDocument = uploadedDocuments.get(chatId);
+        const uploadedDocument = getUploadedDocument(chatId);
 
         const documentInstruction = uploadedDocument
             ? `
