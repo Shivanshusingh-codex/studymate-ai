@@ -11,6 +11,9 @@ const express = require("express");
 const cors = require("cors");
 const { GoogleGenAI } = require("@google/genai");
 const multer = require("multer");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
 const { createWorker } = require("tesseract.js");
 const { createCanvas } = require("@napi-rs/canvas");
 
@@ -44,9 +47,14 @@ const upload = multer({
     }
 });
 
-// Temporary document storage.
-// Each document is associated with a chat ID.
+
+// Store extracted document data by chat ID.
 const uploadedDocuments = new Map();
+
+// Store original PDF files on the server.
+const PDF_STORAGE_DIR = path.join(__dirname, "uploads", "pdfs");
+
+fs.mkdirSync(PDF_STORAGE_DIR, { recursive: true });
 
 const MAX_EXTRACTED_CHARACTERS = 100000;
 
@@ -316,8 +324,23 @@ app.post(
                 });
             }
 
-            // Store document for this conversation
+            // Generate a unique ID for this PDF.
+            const documentId = crypto.randomUUID();
+
+            // Save the original PDF file.
+            const pdfPath = path.join(
+                PDF_STORAGE_DIR,
+                `${documentId}.pdf`
+            );
+
+            await fs.promises.writeFile(
+                pdfPath,
+                req.file.buffer
+            );
+
+            // Store extracted text for AI context.
             uploadedDocuments.set(chatId, {
+                documentId,
                 fileName: req.file.originalname,
                 text: result.text,
                 pageCount: result.pageCount
@@ -333,6 +356,7 @@ app.post(
             res.json({
                 success: true,
                 message: "PDF uploaded successfully.",
+                documentId,
                 fileName: req.file.originalname,
                 pageCount: result.pageCount,
                 characters: result.text.length
@@ -349,6 +373,56 @@ app.post(
     }
 );
 
+// ============================================
+// PDF PREVIEW API
+// ============================================
+
+app.get("/api/pdf/:documentId", (req, res) => {
+    try {
+        const { documentId } = req.params;
+
+        // Validate UUID to prevent unsafe file paths.
+        const isValidId =
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+                .test(documentId);
+
+        if (!isValidId) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid document ID."
+            });
+        }
+
+        const pdfPath = path.join(
+            PDF_STORAGE_DIR,
+            `${documentId}.pdf`
+        );
+
+        if (!fs.existsSync(pdfPath)) {
+            return res.status(404).json({
+                success: false,
+                error: "PDF document not found."
+            });
+        }
+
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader(
+            "Content-Disposition",
+            'inline; filename="document.pdf"'
+        );
+        res.setHeader("X-Content-Type-Options", "nosniff");
+
+        res.sendFile(pdfPath);
+
+    } catch (error) {
+        console.error("PDF preview error:", error);
+
+        res.status(500).json({
+            success: false,
+            error: "Unable to preview PDF."
+        });
+    }
+});
  
 // ============================================
 // TEST BACKEND

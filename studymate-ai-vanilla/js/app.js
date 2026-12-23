@@ -94,19 +94,23 @@ if (attachButton && pdfInput) {
                 );
             }
 
-            // Create a visible PDF attachment message.
-            const attachmentContent =
-                `📎 PDF Attached: ${result.fileName}\n\n` +
-                `📄 Pages: ${result.pageCount}\n` +
-                `📝 Extracted characters: ${result.characters}\n\n` +
-                `Your document has been processed successfully. ` +
-                `You can now ask questions about this PDF.`;
+            
+            // Create PDF attachment metadata.
+            const attachment = {
+                type: "pdf",
+                documentId: result.documentId,
+                fileName: result.fileName,
+                pageCount: result.pageCount,
+                characters: result.characters,
+                status: "processed"
+            };
 
-            // Save attachment as a chat message.
+            // Save PDF attachment as a chat message.
             const pdfMessage = ChatManager.addMessage(
                 "user",
-                attachmentContent,
-                activeChat.id
+                "",
+                activeChat.id,
+                attachment
             );
 
 // Hide welcome screen.
@@ -916,6 +920,21 @@ if (messageList) {
     messageList.addEventListener(
         "click",
         async function (event) {
+
+            // PDF PREVIEW
+
+            const previewButton = event.target.closest(
+                "[data-preview-pdf]"
+            );
+
+            if (previewButton) {
+
+                UI.openPdfPreview(
+                    previewButton.dataset.previewPdf
+                );
+
+                return;
+            }
 
             // EDIT MESSAGE
 

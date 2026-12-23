@@ -57,35 +57,39 @@ const ChatManager = {
         );
     },
 
-    // Add a message to a conversation
-    addMessage(role, content, chatId = this.activeChatId) {
-        const chat = this.chats.find(
-            item => item.id === chatId
-        );
+    
+// Add a message to a conversation
+addMessage(role, content, chatId = this.activeChatId, attachment = null) {
+    const chat = this.chats.find(
+        item => item.id === chatId
+    );
 
-        if (!chat) return null;
+    if (!chat) return null;
 
-        const message = {
-            id: this.generateId(),
-            role,
-            content,
-            createdAt: new Date().toISOString()
-        };
+    const message = {
+        id: this.generateId(),
+        role,
+        content,
+        attachment,
+        createdAt: new Date().toISOString()
+    };
 
-        chat.messages.push(message);
-        chat.updatedAt = new Date().toISOString();
+    chat.messages.push(message);
+    chat.updatedAt = new Date().toISOString();
 
-        // Set title from the first user message
-        if (role === "user" && chat.title === "New Chat") {
-            chat.title = content.length > 35
-                ? content.substring(0, 35) + "..."
-                : content;
-        }
+    // Set title from the first user message
+    if (role === "user" && chat.title === "New Chat") {
+        chat.title = content.length > 35
+            ? content.substring(0, 35) + "..."
+            : content;
+    }
 
-        this.save();
+    this.save();
 
-        return message;
-    },
+    return message;
+},
+
+        
 
     // Get messages from a conversation
     getMessages(chatId = this.activeChatId) {

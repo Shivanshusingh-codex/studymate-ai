@@ -75,3 +75,11 @@ npm-debug.log*
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Local database files
+backend/database/*.db
+backend/database/*.db-shm
+backend/database/*.db-wal
+
+# Uploaded PDF documents
+backend/uploads/

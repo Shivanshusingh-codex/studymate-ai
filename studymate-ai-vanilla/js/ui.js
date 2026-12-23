@@ -255,11 +255,13 @@ const UI = {
                 ? "You"
                 : "StudyMate AI";
 
+        
         // Message body
         const messageBody = document.createElement("div");
         messageBody.className = "message-text";
 
         if (message.role === "assistant") {
+
             const parsedHTML = marked.parse(message.content || "");
 
             messageBody.innerHTML = DOMPurify.sanitize(parsedHTML);
@@ -267,7 +269,64 @@ const UI = {
             // Add syntax highlighting and code toolbar
             this.enhanceCodeBlocks(messageBody);
 
+        } else if (
+            message.attachment &&
+            message.attachment.type === "pdf"
+        ) {
+
+            // Create PDF attachment card
+            const pdfCard = document.createElement("div");
+            pdfCard.className = "pdf-attachment-card";
+
+            // PDF icon
+            const pdfIcon = document.createElement("div");
+            pdfIcon.className = "pdf-attachment-icon";
+            pdfIcon.textContent = "📄";
+
+            // PDF information
+            const pdfInfo = document.createElement("div");
+            pdfInfo.className = "pdf-attachment-info";
+
+            const fileName = document.createElement("div");
+            fileName.className = "pdf-attachment-name";
+            fileName.textContent = message.attachment.fileName || "PDF Document";
+
+            const fileDetails = document.createElement("div");
+            fileDetails.className = "pdf-attachment-details";
+
+            fileDetails.textContent =
+                `${message.attachment.pageCount || 0} pages • ` +
+                `${message.attachment.characters || 0} characters`;
+
+            const fileStatus = document.createElement("div");
+            fileStatus.className = "pdf-attachment-status";
+            fileStatus.textContent = "✓ Processed successfully";
+
+            pdfInfo.appendChild(fileName);
+            pdfInfo.appendChild(fileDetails);
+            pdfInfo.appendChild(fileStatus);
+
+            // Preview button
+            const previewButton = document.createElement("button");
+            previewButton.type = "button";
+            previewButton.className = "pdf-preview-button";
+            previewButton.textContent = "Preview PDF";
+            previewButton.dataset.previewPdf = message.attachment.documentId;
+
+            if (!message.attachment.documentId) {
+                previewButton.disabled = true;
+                previewButton.textContent = "Preview unavailable";
+            }
+
+            pdfInfo.appendChild(previewButton);
+
+            pdfCard.appendChild(pdfIcon);
+            pdfCard.appendChild(pdfInfo);
+
+            messageBody.appendChild(pdfCard);
+
         } else {
+
             messageBody.textContent = message.content || "";
         }
 
@@ -284,17 +343,22 @@ const UI = {
         const actions = document.createElement("div");
         actions.className = "message-actions";
 
+        
         if (message.role === "user") {
-            // Edit user message button
-            const editButton = document.createElement("button");
-            editButton.type = "button";
-            editButton.dataset.editMessage = message.id;
-            editButton.textContent = "Edit";
-            editButton.title = "Edit this message";
 
-            actions.appendChild(editButton);
+            // Show Edit button only for normal text messages
+            if (!message.attachment) {
 
-            content.appendChild(actions);
+                const editButton = document.createElement("button");
+                editButton.type = "button";
+                editButton.dataset.editMessage = message.id;
+                editButton.textContent = "Edit";
+                editButton.title = "Edit this message";
+
+                actions.appendChild(editButton);
+
+                content.appendChild(actions);
+            }
 
         } else {
             // Copy AI response button
@@ -399,6 +463,86 @@ const UI = {
         this.removeTypingIndicator();
         this.scrollToBottom(false);
     }
+};
+
+// =====================================
+// PDF PREVIEW WINDOW
+// =====================================
+
+UI.openPdfPreview = function (documentId) {
+
+    // Validate document ID.
+    if (
+        !documentId ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(documentId)
+    ) {
+        alert("Invalid PDF document ID.");
+        return;
+    }
+
+    // Remove an existing preview.
+    document.getElementById("pdfPreviewOverlay")?.remove();
+
+    // Create overlay.
+    const overlay = document.createElement("div");
+    overlay.id = "pdfPreviewOverlay";
+    overlay.className = "pdf-preview-overlay";
+
+    // Create preview window.
+    const modal = document.createElement("div");
+    modal.className = "pdf-preview-modal";
+
+    // Create toolbar.
+    const toolbar = document.createElement("div");
+    toolbar.className = "pdf-preview-toolbar";
+
+    const title = document.createElement("span");
+    title.textContent = "PDF Preview";
+
+    const closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.className = "pdf-preview-close";
+    closeButton.textContent = "✕";
+    closeButton.setAttribute("aria-label", "Close PDF preview");
+
+    // Create PDF viewer.
+    const viewer = document.createElement("iframe");
+    viewer.className = "pdf-preview-frame";
+    viewer.title = "PDF document preview";
+    viewer.src =
+        `http://localhost:5000/api/pdf/${encodeURIComponent(documentId)}`;
+
+    // Close preview.
+    function closePreview() {
+        overlay.remove();
+        document.removeEventListener("keydown", handleEscape);
+    }
+
+    function handleEscape(event) {
+        if (event.key === "Escape") {
+            closePreview();
+        }
+    }
+
+    closeButton.addEventListener("click", closePreview);
+
+    overlay.addEventListener("click", function (event) {
+        if (event.target === overlay) {
+            closePreview();
+        }
+    });
+
+    document.addEventListener("keydown", handleEscape);
+
+    toolbar.appendChild(title);
+    toolbar.appendChild(closeButton);
+
+    modal.appendChild(toolbar);
+    modal.appendChild(viewer);
+
+    overlay.appendChild(modal);
+
+    document.body.appendChild(overlay);
 };
 
 
