@@ -9,6 +9,241 @@ const API_URL = "http://localhost:5000/api/chat/stream";
 const PDF_UPLOAD_URL = "http://localhost:5000/api/upload/pdf";
 const BACKEND_URL = "http://localhost:5000";
 
+
+const CHAT_API_URL = `${BACKEND_URL}/api/chats`;
+
+// Save a chat to SQLite.
+async function saveChatToDatabase(chat) {
+    const response = await fetch(CHAT_API_URL, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            id: chat.id,
+            title: chat.title,
+            createdAt: chat.createdAt,
+            updatedAt: chat.updatedAt
+        })
+    });
+
+    if (!response.ok) {
+        throw new Error("Failed to save chat.");
+    }
+
+    return response.json();
+}
+
+
+// Save a message to SQLite.
+async function saveMessageToDatabase(chatId, message) {
+    const response = await fetch(
+        `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages`,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                messageId: message.id,
+                role: message.role,
+                content: message.content,
+                attachment: message.attachment,
+                createdAt: message.createdAt
+            })
+        }
+    );
+
+    if (!response.ok) {
+        throw new Error("Failed to save message.");
+    }
+
+    return response.json();
+}
+
+
+// Delete a chat from SQLite.
+async function deleteChatFromDatabase(chatId) {
+    const response = await fetch(
+        `${CHAT_API_URL}/${encodeURIComponent(chatId)}`,
+        { method: "DELETE" }
+    );
+
+    if (!response.ok) {
+        throw new Error("Failed to delete chat.");
+    }
+
+    return response.json();
+}
+
+
+// Fetch all chats from SQLite.
+async function fetchChatsFromDatabase() {
+
+    const response = await fetch(CHAT_API_URL);
+
+    if (!response.ok) {
+        throw new Error("Failed to fetch chats.");
+    }
+
+    const result = await response.json();
+
+    if (!result.success || !Array.isArray(result.chats)) {
+        throw new Error("Invalid chat history response.");
+    }
+
+    return result.chats;
+}
+
+
+// Fetch messages for one chat from SQLite.
+async function fetchMessagesFromDatabase(chatId) {
+
+    const response = await fetch(
+        `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages`
+    );
+
+    if (!response.ok) {
+        throw new Error("Failed to fetch chat messages.");
+    }
+
+    const result = await response.json();
+
+    if (!result.success || !Array.isArray(result.messages)) {
+        throw new Error("Invalid chat messages response.");
+    }
+
+    return result.messages;
+}
+
+
+// Migrate existing localStorage chats to SQLite.
+async function migrateChatsToDatabase(localChats) {
+
+    if (localChats.length === 0) {
+        return;
+    }
+
+    const response = await fetch(
+        `${CHAT_API_URL}/migrate`,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                chats: localChats
+            })
+        }
+    );
+
+    if (!response.ok) {
+        throw new Error("Chat migration failed.");
+    }
+
+    const result = await response.json();
+
+    if (!result.success) {
+        throw new Error("Chat migration was unsuccessful.");
+    }
+
+    console.log("Chat migration completed:", result);
+}
+
+
+// Initialize StudyMate using SQLite as the primary source.
+async function initializeApplication() {
+
+    console.log("Initializing database chat history...");
+
+    // Preserve existing localStorage conversations.
+    const localChats = StorageManager.loadChats();
+
+    try {
+
+        // Step 1: Migrate local conversations.
+        await migrateChatsToDatabase(localChats);
+
+        // Step 2: Fetch chats from SQLite.
+        const databaseChats = await fetchChatsFromDatabase();
+
+        // Step 3: Fetch messages for every chat.
+        const completeChats = await Promise.all(
+            databaseChats.map(async (chat) => {
+
+                const messages =
+                    await fetchMessagesFromDatabase(chat.id);
+
+                return {
+                    ...chat,
+                    messages
+                };
+            })
+        );
+
+        // Step 4: Sort conversations by latest update.
+        completeChats.sort(
+            (a, b) =>
+                new Date(b.updatedAt) - new Date(a.updatedAt)
+        );
+
+        // Step 5: Update ChatManager.
+        ChatManager.chats = completeChats;
+
+        if (completeChats.length > 0) {
+
+            ChatManager.activeChatId = completeChats[0].id;
+
+        } else {
+
+            const newChat = ChatManager.createChat();
+
+            await saveChatToDatabase(newChat);
+        }
+
+        // Step 6: Update localStorage backup only
+        // after successful database loading.
+        StorageManager.saveChats(ChatManager.chats);
+
+        console.log("SQLite chat history loaded successfully.");
+
+    } catch (error) {
+
+        console.error("Database initialization failed:", error);
+
+        // Keep the application usable with localStorage.
+        ChatManager.chats = localChats;
+
+        if (localChats.length > 0) {
+
+            localChats.sort(
+                (a, b) =>
+                    new Date(b.updatedAt) - new Date(a.updatedAt)
+            );
+
+            ChatManager.activeChatId = localChats[0].id;
+
+        } else {
+
+            ChatManager.createChat();
+        }
+
+        console.warn("Using localStorage as fallback.");
+    }
+
+    // Render the selected conversation.
+    loadActiveChat();
+
+    updateResponseButton();
+
+    checkBackendStatus();
+
+    setInterval(checkBackendStatus, 30000);
+
+    console.log("StudyMate AI initialized successfully.");
+}
+
+
 // =========================================
 // DOM ELEMENTS
 // =========================================
@@ -1295,16 +1530,4 @@ console.log(
 // INITIALIZE APPLICATION
 // =========================================
 
-ChatManager.initialize();
-
-loadActiveChat();
-
-updateResponseButton();
-
-checkBackendStatus();
-
-setInterval(checkBackendStatus, 30000);
-
-console.log(
-    "StudyMate AI initialized successfully."
-);
+initializeApplication();

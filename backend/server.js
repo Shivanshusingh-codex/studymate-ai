@@ -93,6 +93,405 @@ function getUploadedDocument(chatId) {
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
 
+
+// ============================================
+// CHAT HISTORY API
+// ============================================
+
+// Get all chats
+app.get("/api/chats", (req, res) => {
+    try {
+        const chats = db.prepare(`
+            SELECT
+                chat_id AS id,
+                title,
+                created_at AS createdAt,
+                updated_at AS updatedAt
+            FROM chats
+            ORDER BY updated_at DESC
+        `).all();
+
+        res.json({ success: true, chats });
+    } catch (error) {
+        console.error("Failed to fetch chats:", error);
+        res.status(500).json({
+            success: false,
+            error: "Failed to fetch chats."
+        });
+    }
+});
+
+// Create a new chat
+app.post("/api/chats", (req, res) => {
+    try {
+        const { id, title, createdAt, updatedAt } = req.body;
+
+        if (!id || typeof id !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Valid chat ID is required."
+            });
+        }
+
+        const now = new Date().toISOString();
+
+        db.prepare(`
+            INSERT OR IGNORE INTO chats (
+                chat_id,
+                title,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?)
+        `).run(
+            id,
+            title || "New Chat",
+            createdAt || now,
+            updatedAt || now
+        );
+
+        res.status(201).json({
+            success: true,
+            chatId: id
+        });
+    } catch (error) {
+        console.error("Failed to create chat:", error);
+        res.status(500).json({
+            success: false,
+            error: "Failed to create chat."
+        });
+    }
+});
+
+// Get messages for one chat
+app.get("/api/chats/:chatId/messages", (req, res) => {
+    try {
+        const { chatId } = req.params;
+
+        const messages = db.prepare(`
+            SELECT
+                message_id AS id,
+                role,
+                content,
+                attachment,
+                created_at AS createdAt
+            FROM messages
+            WHERE chat_id = ?
+            ORDER BY created_at ASC, rowid ASC
+        `).all(chatId);
+
+        const formattedMessages = messages.map(message => {
+            let attachment = null;
+
+            if (message.attachment) {
+                try {
+                    attachment = JSON.parse(message.attachment);
+                } catch {
+                    attachment = null;
+                }
+            }
+
+            return {
+                ...message,
+                attachment
+            };
+        });
+
+        res.json({
+            success: true,
+            messages: formattedMessages
+        });
+    } catch (error) {
+        console.error("Failed to fetch messages:", error);
+        res.status(500).json({
+            success: false,
+            error: "Failed to fetch messages."
+        });
+    }
+});
+
+// Save one message
+app.post("/api/chats/:chatId/messages", (req, res) => {
+    try {
+        const { chatId } = req.params;
+        const {
+            messageId,
+            role,
+            content,
+            attachment,
+            createdAt
+        } = req.body;
+
+        if (!messageId || typeof messageId !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Valid message ID is required."
+            });
+        }
+
+        if (!["user", "assistant"].includes(role)) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid message role."
+            });
+        }
+
+        if (typeof content !== "string") {
+            return res.status(400).json({
+                success: false,
+                error: "Message content must be text."
+            });
+        }
+
+        const now = new Date().toISOString();
+
+        ensureChatExists(chatId);
+
+        const attachmentJSON =
+            attachment == null ? null : JSON.stringify(attachment);
+
+        db.prepare(`
+            INSERT OR IGNORE INTO messages (
+                message_id,
+                chat_id,
+                role,
+                content,
+                attachment,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+        `).run(
+            messageId,
+            chatId,
+            role,
+            content,
+            attachmentJSON,
+            createdAt || now
+        );
+
+        // Update chat title when its first user message arrives.
+        if (role === "user" && content.trim()) {
+            const chat = db.prepare(`
+                SELECT title FROM chats WHERE chat_id = ?
+            `).get(chatId);
+
+            if (chat && chat.title === "New Chat") {
+                const newTitle = content.length > 35
+                    ? content.substring(0, 35) + "..."
+                    : content;
+
+                db.prepare(`
+                    UPDATE chats
+                    SET title = ?, updated_at = ?
+                    WHERE chat_id = ?
+                `).run(newTitle, now, chatId);
+            } else {
+                db.prepare(`
+                    UPDATE chats
+                    SET updated_at = ?
+                    WHERE chat_id = ?
+                `).run(now, chatId);
+            }
+        } else {
+            db.prepare(`
+                UPDATE chats
+                SET updated_at = ?
+                WHERE chat_id = ?
+            `).run(now, chatId);
+        }
+
+        res.status(201).json({
+            success: true,
+            messageId
+        });
+    } catch (error) {
+        console.error("Failed to save message:", error);
+        res.status(500).json({
+            success: false,
+            error: "Failed to save message."
+        });
+    }
+});
+
+// Delete a chat
+app.delete("/api/chats/:chatId", (req, res) => {
+    try {
+        const { chatId } = req.params;
+
+        const result = db.prepare(`
+            DELETE FROM chats WHERE chat_id = ?
+        `).run(chatId);
+
+        res.json({
+            success: true,
+            deleted: result.changes > 0
+        });
+    } catch (error) {
+        console.error("Failed to delete chat:", error);
+        res.status(500).json({
+            success: false,
+            error: "Failed to delete chat."
+        });
+    }
+});
+
+
+// ============================================
+// MIGRATE LOCALSTORAGE CHATS TO SQLITE
+// ============================================
+
+app.post("/api/chats/migrate", (req, res) => {
+    const { chats } = req.body;
+
+    // Validate the incoming data.
+    if (!Array.isArray(chats)) {
+        return res.status(400).json({
+            success: false,
+            error: "Chats must be an array."
+        });
+    }
+
+    if (chats.length > 500) {
+        return res.status(400).json({
+            success: false,
+            error: "Too many chats in one migration."
+        });
+    }
+
+    let totalMessages = 0;
+
+    for (const chat of chats) {
+        if (
+            !chat ||
+            typeof chat.id !== "string" ||
+            !chat.id.trim() ||
+            !Array.isArray(chat.messages)
+        ) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid chat data."
+            });
+        }
+
+        totalMessages += chat.messages.length;
+
+        for (const message of chat.messages) {
+            if (
+                !message ||
+                typeof message.id !== "string" ||
+                !["user", "assistant"].includes(message.role) ||
+                typeof message.content !== "string"
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    error: "Invalid message data."
+                });
+            }
+        }
+    }
+
+    if (totalMessages > 5000) {
+        return res.status(400).json({
+            success: false,
+            error: "Too many messages in one migration."
+        });
+    }
+
+    let transactionStarted = false;
+
+try {
+    db.exec("BEGIN TRANSACTION");
+    transactionStarted = true;
+
+        const insertChat = db.prepare(`
+            INSERT INTO chats (
+            chat_id,
+            title,
+            created_at,
+            updated_at
+        )
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(chat_id) DO UPDATE SET
+            title = CASE
+                WHEN chats.title = 'New Chat'
+                THEN excluded.title
+                ELSE chats.title
+            END,
+            updated_at = MAX(
+                chats.updated_at,
+                excluded.updated_at
+            )
+        `);
+
+        const insertMessage = db.prepare(`
+            INSERT OR IGNORE INTO messages (
+                message_id,
+                chat_id,
+                role,
+                content,
+                attachment,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+        `);
+
+        let migratedMessages = 0;
+
+        for (const chat of chats) {
+            const now = new Date().toISOString();
+
+            insertChat.run(
+                chat.id,
+                chat.title || "New Chat",
+                chat.createdAt || now,
+                chat.updatedAt || now
+            );
+
+            for (const message of chat.messages) {
+                const attachmentJSON =
+                    message.attachment == null
+                        ? null
+                        : JSON.stringify(message.attachment);
+
+                const result = insertMessage.run(
+                    message.id,
+                    chat.id,
+                    message.role,
+                    message.content,
+                    attachmentJSON,
+                    message.createdAt || now
+                );
+
+                migratedMessages += result.changes;
+            }
+        }
+
+        db.exec("COMMIT");
+        transactionStarted = false;
+
+        res.json({
+            success: true,
+            migratedChats: chats.length,
+            migratedMessages
+        });
+
+    } catch (error) {
+
+    if (transactionStarted) {
+        db.exec("ROLLBACK");
+    }
+
+    console.error("Chat migration failed:", error);
+
+        res.status(500).json({
+            success: false,
+            error: "Chat migration failed."
+        });
+    }
+});
+
+
+
 // ============================================
 // GEMINI API CONFIGURATION
 // ============================================
