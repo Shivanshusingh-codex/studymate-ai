@@ -17,7 +17,7 @@
 
     --secondary: #0d9488;
 
-    --background: #f8fafc;
+    --background: rgba(146, 173, 172, 0.277);
     --surface: #ffffff;
     --surface-hover: #f1f5f9;
 
@@ -39,12 +39,13 @@
 
 html {
     scroll-behavior: smooth;
+    background-color: linear-gradient(135deg,#66ccff, );
 }
 
 body {
     min-height: 100vh;
     font-family: Arial, Helvetica, sans-serif;
-    background: var(--background);
+    background: linear-gradient(135deg,#66ccff, );
     color: var(--text-primary);
     overflow: hidden;
 }
@@ -84,8 +85,12 @@ textarea:focus-visible {
     display: flex;
     flex-direction: column;
     padding: 22px 16px;
-    background: var(--surface);
-    border-right: 1px solid var(--border);
+    backdrop-filter: blur(55px);
+    -webkit-backdrop-filter: blur(55px);
+    box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+    background: rgba(106, 81, 81, 0.2);
+    border: 1px solid rgba(178, 159, 159, 0.3);
+    border-radius: 16px;
 }
 #sidebarToggle {
     background: transparent;
@@ -129,22 +134,22 @@ textarea:focus-visible {
 .new-chat-button {
     width: 100%;
     display: flex;
-    align-items: center;
-    justify-content: center;
+    align-items: last baseline;
+    justify-content: left;
     gap: 9px;
     padding: 13px;
     margin-bottom: 26px;
     border: none;
     border-radius: 11px;
-    background: var(--primary);
-    color: white;
+    background: transparent;
+    color: black;
     font-size: 14px;
     font-weight: 600;
     transition: 0.2s ease;
 }
 
 .new-chat-button:hover {
-    background: var(--primary-dark);
+    background: lightslategray;
     transform: translateY(-1px);
 }
 
@@ -166,7 +171,7 @@ textarea:focus-visible {
     align-items: center;
     gap: 12px;
     padding: 11px 12px;
-    margin-bottom: 4px;
+    margin-bottom: 5px;
     border-radius: 9px;
     color: var(--text-secondary);
     font-size: 14px;
@@ -242,7 +247,7 @@ textarea:focus-visible {
     align-items: center;
     justify-content: space-between;
     padding: 0 30px;
-    background: var(--surface);
+    background: linear-gradient(135deg,#66ccff, );
     border-bottom: 1px solid var(--border);
 }
 
@@ -744,14 +749,14 @@ textarea:focus-visible {
 
 #searchInput {
     width: 100%;
-    padding: 11px 12px;
-    margin-bottom: 25px;
+    padding: 11px 10px;
+    margin-bottom: 20px;
     border: 1px solid var(--border);
     border-radius: 9px;
     outline: none;
     background: var(--background);
-    color: var(--text-primary);
-    font-size: 12px;
+    color: black;
+    font-size: 11px;
     transition: 0.2s ease;
 }
 
@@ -1766,8 +1771,8 @@ textarea:focus-visible {
     width: 100%;
     padding: 12px 16px;
 
-    background: linear-gradient(135deg, #4f46e5, #0d9488);
-    color: #ffffff;
+    background: white;
+    color: black;
 
     border: none;
     border-radius: 10px;
@@ -1780,7 +1785,7 @@ textarea:focus-visible {
 }
 
 .logout-button:hover {
-    background: linear-gradient(135deg, #4338ca, #0f766e);
+    background: transparent;
     transform: translateY(-2px);
     box-shadow: 0 5px 14px rgba(79, 70, 229, 0.2);
 }

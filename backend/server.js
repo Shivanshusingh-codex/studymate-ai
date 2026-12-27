@@ -20,11 +20,53 @@ const { promisify } = require("util");
 const scryptAsync = promisify(crypto.scrypt);
 const { createCanvas } = require("@napi-rs/canvas");
 const db = require("./database/db");
-
+const { rateLimit } = require("express-rate-limit");
+const helmet = require("helmet");
 
 // Initialize Express
 const app = express();
+app.use(
+    helmet({
+        contentSecurityPolicy: {
+            directives: {
+                ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+                "frame-ancestors": [
+                    "'self'",
+                    "http://127.0.0.1:5500",
+                    "http://localhost:5500"
+                ]
+            }
+        },
+        frameguard: false
+    })
+);
 
+
+// =========================================
+// AUTH RATE LIMITING
+// =========================================
+
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        message: "Too many login attempts. Please try again after 15 minutes."
+    }
+});
+
+const registerLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        message: "Too many registration attempts. Please try again after an hour."
+    }
+});
 // ============================================
 // PASSWORD SECURITY
 // ============================================
@@ -238,12 +280,42 @@ app.use(cors({
 
 app.use(express.json({ limit: "1mb" }));
 
+// ============================================
+// CSRF PROTECTION — ORIGIN VALIDATION
+// ============================================
+
+app.use((req, res, next) => {
+    const safeMethods = ["GET", "HEAD", "OPTIONS"];
+
+    // Requests that do not modify server data can continue.
+    if (safeMethods.includes(req.method)) {
+        return next();
+    }
+
+    const origin = req.get("Origin");
+
+    // Allow requests without Origin for trusted server-to-server
+    // or command-line clients. Do not rely on this for browser security.
+    if (!origin) {
+        return next();
+    }
+
+    if (!allowedOrigins.has(origin)) {
+        return res.status(403).json({
+            success: false,
+            error: "Request blocked: invalid origin."
+        });
+    }
+
+    next();
+});
+
 
  // ============================================
  // USER REGISTRATION API
  // ============================================
 
-app.post("/api/auth/register", async (req, res) => {
+app.post("/api/auth/register", registerLimiter, async (req, res) => {
     try {
         const { name, email, password } = req.body;
 
@@ -354,7 +426,7 @@ app.post("/api/auth/register", async (req, res) => {
  // USER LOGIN API
  // ============================================
 
-app.post("/api/auth/login", async (req, res) => {
+app.post("/api/auth/login", loginLimiter, async (req, res) => {
     try {
         const { email, password } = req.body;
 
@@ -787,10 +859,13 @@ app.post("/api/chats/:chatId/messages", requireAuth, (req, res) => {
             });
         }
 
-        if (typeof content !== "string") {
+        if (
+            typeof content !== "string" ||
+            content.length > 20000
+        ) {
             return res.status(400).json({
                 success: false,
-                error: "Message content must be text."
+                error: "Message content must be text and cannot exceed 20,000 characters."
             });
         }
 
@@ -812,6 +887,13 @@ app.post("/api/chats/:chatId/messages", requireAuth, (req, res) => {
 
         const attachmentJSON =
             attachment == null ? null : JSON.stringify(attachment);
+
+                if (attachmentJSON && attachmentJSON.length > 50000) {
+                    return res.status(400).json({
+                        success: false,
+                        error: "Attachment data is too large."
+                    });
+                }
 
         const insertResult = db.prepare(`
             INSERT OR IGNORE INTO messages (
@@ -913,10 +995,14 @@ app.put(
                 });
             }
 
-            if (typeof content !== "string" || !content.trim()) {
+            if (
+                typeof content !== "string" ||
+                !content.trim() ||
+                content.length > 20000
+            ) {
                 return res.status(400).json({
                     success: false,
-                    error: "Message content cannot be empty."
+                    error: "Message content must be non-empty and cannot exceed 20,000 characters."
                 });
             }
 
