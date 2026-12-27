@@ -77,6 +77,48 @@ async function deleteChatFromDatabase(chatId) {
 }
 
 
+// Update a user message and remove subsequent messages in SQLite.
+async function updateMessageInDatabase(chatId, messageId, payload) {
+    const response = await fetch(
+        `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`,
+        {
+            method: "PUT",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(payload)
+        }
+    );
+
+    if (!response.ok) {
+        throw new Error("Failed to update message.");
+    }
+
+    return response.json();
+}
+
+
+// Delete messages after a specific message in SQLite (used for regeneration).
+async function deleteMessagesAfterInDatabase(chatId, messageId, updatedAt) {
+    const response = await fetch(
+        `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages/after/${encodeURIComponent(messageId)}`,
+        {
+            method: "DELETE",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ updatedAt })
+        }
+    );
+
+    if (!response.ok) {
+        throw new Error("Failed to remove outdated messages.");
+    }
+
+    return response.json();
+}
+
+
 // Fetch all chats from SQLite.
 async function fetchChatsFromDatabase() {
 
@@ -161,11 +203,18 @@ async function initializeApplication() {
 
     try {
 
-        // Step 1: Migrate local conversations.
-        await migrateChatsToDatabase(localChats);
+        // Step 1: Run legacy localStorage -> SQLite migration ONLY ONCE.
+        if (!StorageManager.isMigrated() && localChats.length > 0) {
+            await migrateChatsToDatabase(localChats);
+            StorageManager.markMigrated();
+        }
 
-        // Step 2: Fetch chats from SQLite.
+        // Step 2: Fetch authoritative chats from SQLite.
         const databaseChats = await fetchChatsFromDatabase();
+
+        if (!StorageManager.isMigrated()) {
+            StorageManager.markMigrated();
+        }
 
         // Step 3: Fetch messages for every chat.
         const completeChats = await Promise.all(
@@ -269,6 +318,7 @@ const sidebarOverlay = document.getElementById("sidebarOverlay");
 // =========================================
 
 let isResponding = false;
+let isUploading = false;
 let activeController = null;
 
 // =========================================
@@ -283,6 +333,10 @@ if (attachButton && pdfInput) {
             return;
         }
 
+        if (isUploading) {
+            return;
+        }
+
         pdfInput.click();
     });
 
@@ -290,9 +344,13 @@ if (attachButton && pdfInput) {
 
         const file = pdfInput.files[0];
 
-        if (!file) return;
+        if (!file || isUploading) return;
 
-        if (file.type !== "application/pdf") {
+        const isPdfFile =
+            file.type === "application/pdf" ||
+            file.name.toLowerCase().endsWith(".pdf");
+
+        if (!isPdfFile) {
             alert("Please select a valid PDF file.");
             pdfInput.value = "";
             return;
@@ -306,11 +364,14 @@ if (attachButton && pdfInput) {
             return;
         }
 
+        const targetChatId = activeChat.id;
+
         const formData = new FormData();
 
         formData.append("pdf", file);
-        formData.append("chatId", activeChat.id);
+        formData.append("chatId", targetChatId);
 
+        isUploading = true;
         attachButton.disabled = true;
         attachButton.textContent = "...";
 
@@ -329,7 +390,6 @@ if (attachButton && pdfInput) {
                 );
             }
 
-            
             // Create PDF attachment metadata.
             const attachment = {
                 type: "pdf",
@@ -340,27 +400,34 @@ if (attachButton && pdfInput) {
                 status: "processed"
             };
 
-            // Save PDF attachment as a chat message.
+            // Save PDF attachment as a chat message (addMessage calls save once).
             const pdfMessage = ChatManager.addMessage(
                 "user",
                 "",
-                activeChat.id,
+                targetChatId,
                 attachment
             );
 
-// Hide welcome screen.
-UI.hide(welcomeScreen);
+            // Persist the attachment message to SQLite without blocking UI on error.
+            try {
+                await saveMessageToDatabase(targetChatId, pdfMessage);
+            } catch (dbError) {
+                console.error(
+                    "Failed to save PDF message to SQLite:",
+                    dbError
+                );
+            }
 
-// Display PDF message in conversation.
-UI.renderMessage(pdfMessage);
+            if (ChatManager.activeChatId === targetChatId) {
+                // Hide welcome screen.
+                UI.hide(welcomeScreen);
 
-// Save conversation.
-ChatManager.save();
+                // Display PDF message in conversation.
+                UI.renderMessage(pdfMessage);
+            }
 
-// Update sidebar history.
-updateHistory();
-
-console.log("PDF displayed in chat:", result);
+            // Update sidebar history.
+            updateHistory();
 
             console.log("PDF uploaded:", result);
 
@@ -372,6 +439,7 @@ console.log("PDF displayed in chat:", result);
 
         } finally {
 
+            isUploading = false;
             attachButton.disabled = false;
             attachButton.textContent = "+";
             pdfInput.value = "";
@@ -687,18 +755,18 @@ async function generateResponse(message, options = {}) {
 
                 fullResponse += chunk;
 
-                // Create assistant message on first chunk.
+                // Create assistant message only once real text arrives.
 
-                if (!assistantMessage) {
+                if (!assistantMessage && fullResponse.length > 0) {
 
                     assistantMessage = ChatManager.addMessage(
                         "assistant",
-                        "",
+                        fullResponse,
                         chatId
                     );
+                } else if (assistantMessage) {
+                    assistantMessage.content = fullResponse;
                 }
-
-                assistantMessage.content = fullResponse;
 
                 // Update only the currently active chat.
 
@@ -748,10 +816,27 @@ async function generateResponse(message, options = {}) {
 
         if (assistantMessage) {
 
-            assistantMessage.content =
+            const finalContent =
                 fullResponse || assistantMessage.content;
 
-            ChatManager.save();
+            if (finalContent && finalContent.trim().length > 0) {
+                assistantMessage.content = finalContent;
+
+                chat.updatedAt = new Date().toISOString();
+
+                ChatManager.save();
+
+                try {
+                    await saveMessageToDatabase(chatId, assistantMessage);
+                } catch (dbError) {
+                    console.error(
+                        "Failed to save assistant message to SQLite:",
+                        dbError
+                    );
+                }
+            } else {
+                ChatManager.removeMessage(assistantMessage.id, chatId);
+            }
         }
 
         activeController = null;
@@ -804,6 +889,16 @@ async function sendMessage(text) {
 
     updateHistory();
 
+    // Save user message to SQLite; preserve local copy and continue AI even on DB error.
+    try {
+        await saveMessageToDatabase(chatId, userMessage);
+    } catch (dbError) {
+        console.error(
+            "Failed to save user message to SQLite:",
+            dbError
+        );
+    }
+
     await generateResponse(message, {
         chatId
     });
@@ -853,7 +948,8 @@ async function regenerateResponse(messageId) {
 
     if (userIndex === -1) return;
 
-    const prompt = messages[userIndex].content;
+    const targetUserMessage = messages[userIndex];
+    const prompt = targetUserMessage.content;
 
     // Remove the old response and later messages.
 
@@ -864,6 +960,20 @@ async function regenerateResponse(messageId) {
     ChatManager.save();
 
     loadActiveChat();
+
+    // Remove outdated responses from SQLite before generating the new answer.
+    try {
+        await deleteMessagesAfterInDatabase(
+            chatId,
+            targetUserMessage.id,
+            chat.updatedAt
+        );
+    } catch (dbError) {
+        console.error(
+            "Failed to truncate outdated messages in SQLite:",
+            dbError
+        );
+    }
 
     await generateResponse(prompt, {
         chatId
@@ -980,17 +1090,38 @@ async function saveEditedMessage(messageId, saveButton) {
         item => item.role === "user"
     );
 
+    let updatedTitle;
+
     if (
         firstUserMessage &&
         String(firstUserMessage.id) === String(messageId)
     ) {
-
         chat.title = newText.substring(0, 40);
+        updatedTitle = chat.title;
     }
 
     ChatManager.save();
 
     loadActiveChat();
+
+    // Persist edited message and remove subsequent messages in SQLite.
+    try {
+        await updateMessageInDatabase(
+            chat.id,
+            chat.messages[messageIndex].id,
+            {
+                content: newText,
+                createdAt: chat.messages[messageIndex].createdAt,
+                updatedAt: chat.updatedAt,
+                title: updatedTitle
+            }
+        );
+    } catch (dbError) {
+        console.error(
+            "Failed to sync edited message to SQLite:",
+            dbError
+        );
+    }
 
     // Generate a fresh AI response.
 
@@ -1106,11 +1237,11 @@ if (chatForm && messageInput) {
 // NEW CHAT
 // =========================================
 
-function createNewChat() {
+async function createNewChat() {
 
     if (isResponding) return;
 
-    ChatManager.createChat();
+    const newChat = ChatManager.createChat();
 
     UI.resetInput();
 
@@ -1118,6 +1249,12 @@ function createNewChat() {
 
     if (messageInput) {
         messageInput.focus();
+    }
+
+    try {
+        await saveChatToDatabase(newChat);
+    } catch (dbError) {
+        console.error("Failed to save new chat to SQLite:", dbError);
     }
 
     console.log("New conversation created.");
@@ -1315,7 +1452,7 @@ if (historyList) {
 
     historyList.addEventListener(
         "click",
-        function (event) {
+        async function (event) {
 
             // DELETE CHAT
 
@@ -1341,7 +1478,37 @@ if (historyList) {
 
                 if (!confirmed) return;
 
+                try {
+                    await deleteChatFromDatabase(chatId);
+                } catch (dbError) {
+                    console.error(
+                        "Failed to delete chat from SQLite:",
+                        dbError
+                    );
+                    alert(
+                        "Unable to delete this chat from the database. Please make sure the backend is running and try again."
+                    );
+                    return;
+                }
+
+                const existingIds = new Set(
+                    ChatManager.chats.map(item => item.id)
+                );
+
                 ChatManager.deleteChat(chatId);
+
+                // If deleting the last chat created a new fallback chat, persist it.
+                const activeChat = ChatManager.getActiveChat();
+                if (activeChat && !existingIds.has(activeChat.id)) {
+                    try {
+                        await saveChatToDatabase(activeChat);
+                    } catch (dbError) {
+                        console.error(
+                            "Failed to save fallback chat to SQLite:",
+                            dbError
+                        );
+                    }
+                }
 
                 UI.resetInput();
 

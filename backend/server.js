@@ -213,7 +213,7 @@ app.get("/api/chats/:chatId/messages", (req, res) => {
 // Save one message
 app.post("/api/chats/:chatId/messages", (req, res) => {
     try {
-        const { chatId } = req.params;
+        const chatId = req.params.chatId.trim();
         const {
             messageId,
             role,
@@ -221,6 +221,13 @@ app.post("/api/chats/:chatId/messages", (req, res) => {
             attachment,
             createdAt
         } = req.body;
+
+        if (!chatId) {
+            return res.status(400).json({
+                success: false,
+                error: "Valid chat ID is required."
+            });
+        }
 
         if (!messageId || typeof messageId !== "string") {
             return res.status(400).json({
@@ -250,7 +257,7 @@ app.post("/api/chats/:chatId/messages", (req, res) => {
         const attachmentJSON =
             attachment == null ? null : JSON.stringify(attachment);
 
-        db.prepare(`
+        const insertResult = db.prepare(`
             INSERT OR IGNORE INTO messages (
                 message_id,
                 chat_id,
@@ -269,17 +276,30 @@ app.post("/api/chats/:chatId/messages", (req, res) => {
             createdAt || now
         );
 
-        // Update chat title when its first user message arrives.
-        if (role === "user" && content.trim()) {
+        // Only update chat metadata when a new message row was actually inserted
+        if (insertResult.changes > 0) {
             const chat = db.prepare(`
                 SELECT title FROM chats WHERE chat_id = ?
             `).get(chatId);
 
-            if (chat && chat.title === "New Chat") {
-                const newTitle = content.length > 35
-                    ? content.substring(0, 35) + "..."
-                    : content;
+            let newTitle = null;
 
+            if (role === "user" && chat && chat.title === "New Chat") {
+                const trimmed = content.trim();
+
+                if (trimmed) {
+                    newTitle = trimmed.length > 35
+                        ? trimmed.substring(0, 35) + "..."
+                        : trimmed;
+                } else if (attachment && typeof attachment.fileName === "string" && attachment.fileName.trim()) {
+                    const name = attachment.fileName.trim();
+                    newTitle = name.length > 35
+                        ? name.substring(0, 35) + "..."
+                        : name;
+                }
+            }
+
+            if (newTitle) {
                 db.prepare(`
                     UPDATE chats
                     SET title = ?, updated_at = ?
@@ -292,17 +312,12 @@ app.post("/api/chats/:chatId/messages", (req, res) => {
                     WHERE chat_id = ?
                 `).run(now, chatId);
             }
-        } else {
-            db.prepare(`
-                UPDATE chats
-                SET updated_at = ?
-                WHERE chat_id = ?
-            `).run(now, chatId);
         }
 
         res.status(201).json({
             success: true,
-            messageId
+            messageId,
+            inserted: insertResult.changes > 0
         });
     } catch (error) {
         console.error("Failed to save message:", error);
@@ -313,18 +328,281 @@ app.post("/api/chats/:chatId/messages", (req, res) => {
     }
 });
 
-// Delete a chat
-app.delete("/api/chats/:chatId", (req, res) => {
+// Edit a user message and remove all subsequent messages in one transaction
+app.put("/api/chats/:chatId/messages/:messageId", (req, res) => {
     try {
-        const { chatId } = req.params;
+        const chatId = req.params.chatId.trim();
+        const messageId = req.params.messageId.trim();
+        const { content, createdAt, updatedAt, title } = req.body;
 
-        const result = db.prepare(`
-            DELETE FROM chats WHERE chat_id = ?
-        `).run(chatId);
+        if (!chatId || !messageId) {
+            return res.status(400).json({
+                success: false,
+                error: "Valid chat ID and message ID are required."
+            });
+        }
+
+        if (typeof content !== "string" || !content.trim()) {
+            return res.status(400).json({
+                success: false,
+                error: "Message content cannot be empty."
+            });
+        }
+
+        const now = new Date().toISOString();
+        const messageTimestamp =
+            typeof createdAt === "string" && createdAt.trim()
+                ? createdAt
+                : now;
+        const chatUpdatedAt =
+            typeof updatedAt === "string" && updatedAt.trim()
+                ? updatedAt
+                : now;
+
+        let deletedMessages = 0;
+        let transactionStarted = false;
+
+        db.exec("BEGIN TRANSACTION");
+        transactionStarted = true;
+
+        try {
+            const orderedMessages = db.prepare(`
+                SELECT message_id, role
+                FROM messages
+                WHERE chat_id = ?
+                ORDER BY created_at ASC, rowid ASC
+            `).all(chatId);
+
+            const targetIndex = orderedMessages.findIndex(
+                row => row.message_id === messageId
+            );
+
+            if (targetIndex === -1) {
+                db.exec("ROLLBACK");
+                transactionStarted = false;
+
+                return res.status(404).json({
+                    success: false,
+                    error: "Message not found."
+                });
+            }
+
+            if (orderedMessages[targetIndex].role !== "user") {
+                db.exec("ROLLBACK");
+                transactionStarted = false;
+
+                return res.status(400).json({
+                    success: false,
+                    error: "Only user messages can be edited."
+                });
+            }
+
+            db.prepare(`
+                UPDATE messages
+                SET content = ?, created_at = ?
+                WHERE chat_id = ? AND message_id = ?
+            `).run(content.trim(), messageTimestamp, chatId, messageId);
+
+            const deleteStmt = db.prepare(`
+                DELETE FROM messages
+                WHERE chat_id = ? AND message_id = ?
+            `);
+
+            for (let i = targetIndex + 1; i < orderedMessages.length; i++) {
+                const resDel = deleteStmt.run(chatId, orderedMessages[i].message_id);
+                deletedMessages += resDel.changes;
+            }
+
+            if (typeof title === "string" && title.trim()) {
+                db.prepare(`
+                    UPDATE chats
+                    SET title = ?, updated_at = ?
+                    WHERE chat_id = ?
+                `).run(title.trim(), chatUpdatedAt, chatId);
+            } else {
+                db.prepare(`
+                    UPDATE chats
+                    SET updated_at = ?
+                    WHERE chat_id = ?
+                `).run(chatUpdatedAt, chatId);
+            }
+
+            db.exec("COMMIT");
+            transactionStarted = false;
+        } catch (databaseError) {
+            if (transactionStarted) {
+                db.exec("ROLLBACK");
+            }
+            throw databaseError;
+        }
 
         res.json({
             success: true,
-            deleted: result.changes > 0
+            messageId,
+            deletedMessages
+        });
+    } catch (error) {
+        console.error("Failed to edit message:", error);
+        res.status(500).json({
+            success: false,
+            error: "Failed to edit message."
+        });
+    }
+});
+
+// Delete all messages after a given message in a chat (used for regeneration)
+app.delete("/api/chats/:chatId/messages/after/:messageId", (req, res) => {
+    try {
+        const chatId = req.params.chatId.trim();
+        const messageId = req.params.messageId.trim();
+        const updatedAt =
+            typeof req.body?.updatedAt === "string" && req.body.updatedAt.trim()
+                ? req.body.updatedAt
+                : new Date().toISOString();
+
+        if (!chatId || !messageId) {
+            return res.status(400).json({
+                success: false,
+                error: "Valid chat ID and message ID are required."
+            });
+        }
+
+        let deletedMessages = 0;
+        let transactionStarted = false;
+
+        db.exec("BEGIN TRANSACTION");
+        transactionStarted = true;
+
+        try {
+            const orderedMessages = db.prepare(`
+                SELECT message_id
+                FROM messages
+                WHERE chat_id = ?
+                ORDER BY created_at ASC, rowid ASC
+            `).all(chatId);
+
+            const targetIndex = orderedMessages.findIndex(
+                row => row.message_id === messageId
+            );
+
+            if (targetIndex === -1) {
+                db.exec("ROLLBACK");
+                transactionStarted = false;
+
+                return res.status(404).json({
+                    success: false,
+                    error: "Message not found."
+                });
+            }
+
+            const deleteStmt = db.prepare(`
+                DELETE FROM messages
+                WHERE chat_id = ? AND message_id = ?
+            `);
+
+            for (let i = targetIndex + 1; i < orderedMessages.length; i++) {
+                const resDel = deleteStmt.run(chatId, orderedMessages[i].message_id);
+                deletedMessages += resDel.changes;
+            }
+
+            db.prepare(`
+                UPDATE chats
+                SET updated_at = ?
+                WHERE chat_id = ?
+            `).run(updatedAt, chatId);
+
+            db.exec("COMMIT");
+            transactionStarted = false;
+        } catch (databaseError) {
+            if (transactionStarted) {
+                db.exec("ROLLBACK");
+            }
+            throw databaseError;
+        }
+
+        res.json({
+            success: true,
+            deletedMessages
+        });
+    } catch (error) {
+        console.error("Failed to truncate messages:", error);
+        res.status(500).json({
+            success: false,
+            error: "Failed to remove outdated messages."
+        });
+    }
+});
+
+// Delete a chat and clean up its associated PDF files safely
+app.delete("/api/chats/:chatId", (req, res) => {
+    try {
+        const chatId = req.params.chatId.trim();
+
+        if (!chatId) {
+            return res.status(400).json({
+                success: false,
+                error: "Valid chat ID is required."
+            });
+        }
+
+        let documents = [];
+        let deleted = false;
+
+        db.exec("BEGIN TRANSACTION");
+
+        try {
+            documents = db.prepare(`
+                SELECT file_path
+                FROM documents
+                WHERE chat_id = ?
+            `).all(chatId);
+
+            // ON DELETE CASCADE removes associated messages and documents rows
+            const result = db.prepare(`
+                DELETE FROM chats WHERE chat_id = ?
+            `).run(chatId);
+
+            deleted = result.changes > 0;
+
+            db.exec("COMMIT");
+        } catch (databaseError) {
+            db.exec("ROLLBACK");
+            throw databaseError;
+        }
+
+        // Remove associated PDF files after the DB commit succeeds
+        let deletedFiles = 0;
+        const uploadsRoot = path.resolve(PDF_STORAGE_DIR);
+
+        for (const doc of documents) {
+            if (!doc.file_path) continue;
+
+            const resolvedPath = path.resolve(doc.file_path);
+            const relativePath = path.relative(uploadsRoot, resolvedPath);
+
+            if (
+                !relativePath ||
+                relativePath.startsWith("..") ||
+                path.isAbsolute(relativePath)
+            ) {
+                console.warn("Skipped deleting file outside PDF storage:", doc.file_path);
+                continue;
+            }
+
+            try {
+                if (fs.existsSync(resolvedPath)) {
+                    fs.unlinkSync(resolvedPath);
+                    deletedFiles++;
+                }
+            } catch (fileError) {
+                console.error("Failed to delete PDF file:", fileError);
+            }
+        }
+
+        res.json({
+            success: true,
+            deleted,
+            deletedFiles
         });
     } catch (error) {
         console.error("Failed to delete chat:", error);
@@ -707,6 +985,9 @@ app.post(
     },
 
     async (req, res) => {
+        let pdfPath = null;
+        let fileWriteAttempted = false;
+
         try {
             const chatId = req.body.chatId;
 
@@ -761,10 +1042,12 @@ app.post(
             const documentId = crypto.randomUUID();
 
             // Save the original PDF file.
-            const pdfPath = path.join(
+            pdfPath = path.join(
                 PDF_STORAGE_DIR,
                 `${documentId}.pdf`
             );
+
+            fileWriteAttempted = true;
 
             await fs.promises.writeFile(
                 pdfPath,
@@ -809,6 +1092,16 @@ app.post(
             });
 
         } catch (error) {
+            if (fileWriteAttempted && pdfPath) {
+                try {
+                    await fs.promises.unlink(pdfPath);
+                } catch (cleanupError) {
+                    if (cleanupError.code !== "ENOENT") {
+                        console.error("PDF cleanup error:", cleanupError);
+                    }
+                }
+            }
+
             console.error("PDF extraction error:", error);
 
             res.status(500).json({
@@ -858,7 +1151,18 @@ app.get("/api/pdf/:documentId", (req, res) => {
         );
         res.setHeader("X-Content-Type-Options", "nosniff");
 
-        res.sendFile(pdfPath);
+        res.sendFile(`${documentId}.pdf`, { root: PDF_STORAGE_DIR }, (sendError) => {
+            if (sendError) {
+                console.error("PDF preview send error:", sendError);
+
+                if (!res.headersSent) {
+                    res.status(sendError.statusCode || 500).json({
+                        success: false,
+                        error: "Unable to preview PDF."
+                    });
+                }
+            }
+        });
 
     } catch (error) {
         console.error("PDF preview error:", error);

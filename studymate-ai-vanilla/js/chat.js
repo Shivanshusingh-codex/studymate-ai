@@ -77,11 +77,19 @@ addMessage(role, content, chatId = this.activeChatId, attachment = null) {
     chat.messages.push(message);
     chat.updatedAt = new Date().toISOString();
 
-    // Set title from the first user message
+    // Set title from the first non-empty user message
     if (role === "user" && chat.title === "New Chat") {
-        chat.title = content.length > 35
-            ? content.substring(0, 35) + "..."
-            : content;
+        const trimmed = content.trim();
+
+        if (trimmed) {
+            chat.title = trimmed.length > 35
+                ? trimmed.substring(0, 35) + "..."
+                : trimmed;
+        } else if (attachment?.fileName) {
+            chat.title = attachment.fileName.length > 35
+                ? attachment.fileName.substring(0, 35) + "..."
+                : attachment.fileName;
+        }
     }
 
     this.save();
