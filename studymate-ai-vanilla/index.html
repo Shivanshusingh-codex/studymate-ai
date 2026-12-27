@@ -12,7 +12,113 @@
 </head>
 <body>
 
-    <div class="app-shell">
+        <!-- AUTHENTICATION SCREEN -->
+    <section id="authScreen" class="auth-screen">
+
+        <div class="auth-card">
+
+            <div class="auth-brand">
+                <div class="brand-icon">✦</div>
+                <h1>StudyMate AI</h1>
+                <p>Your personal AI study assistant</p>
+            </div>
+
+        <!-- LOGIN FORM -->
+            <form id="loginForm" class="auth-form">
+
+                <h2>Welcome back</h2>
+                <p>Sign in to continue learning.</p>
+
+                <label for="loginEmail">Email address</label>
+                <input
+                    type="email"
+                    id="loginEmail"
+                    placeholder="Enter your email"
+                    autocomplete="email"
+                    required
+                >
+
+                <label for="loginPassword">Password</label>
+                <input
+                    type="password"
+                    id="loginPassword"
+                    placeholder="Enter your password"
+                    autocomplete="current-password"
+                    required
+                >
+
+                <p id="loginError" class="auth-error"></p>
+
+                <button type="submit" id="loginButton">
+                    Sign In
+                </button>
+
+                <p class="auth-switch">
+                    Don't have an account?
+                    <button type="button" id="showRegister">
+                        Create account
+                    </button>
+                </p>
+
+            </form>
+
+        <!-- REGISTRATION FORM -->
+            <form id="registerForm" class="auth-form" hidden>
+
+                <h2>Create your account</h2>
+                <p>Start your learning journey with StudyMate AI.</p>
+
+                <label for="registerName">Full name</label>
+                <input
+                    type="text"
+                    id="registerName"
+                    placeholder="Enter your name"
+                    autocomplete="name"
+                    minlength="2"
+                    maxlength="60"
+                    required
+                >
+
+                <label for="registerEmail">Email address</label>
+                <input
+                    type="email"
+                    id="registerEmail"
+                    placeholder="Enter your email"
+                    autocomplete="email"
+                    required
+                >
+
+                <label for="registerPassword">Password</label>
+                <input
+                    type="password"
+                    id="registerPassword"
+                    placeholder="Create a password (8–128 characters)"
+                    autocomplete="new-password"
+                    minlength="8"
+                    maxlength="128"
+                    required
+                >
+
+                <p id="registerError" class="auth-error"></p>
+
+                <button type="submit" id="registerButton">
+                    Create Account
+                </button>
+
+                <p class="auth-switch">
+                    Already have an account?
+                    <button type="button" id="showLogin">
+                        Sign in
+                    </button>
+                </p>
+
+            </form>
+
+        </div>
+
+    </section>
+
+    <div class="app-shell" id="appShell" style="display: none;">
 
         <aside class="sidebar" id="sidebar">
             <div class="brand">
@@ -29,12 +135,18 @@
 
             <h4>RECENT CHATS</h4>
             <div id="historyList"></div>
+            <div class="sidebar-footer">
+                <button id="logoutButton" class="logout-button">
+                    <i class="fas fa-sign-out-alt"></i>
+                    <span>Logout</span>
+                </button>
+            </div>
         </aside>
 
         <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
         <main class="main-panel">
-          
+
             <header class="chat-header">
                 <button
                     id="sidebarToggle"
@@ -54,7 +166,6 @@
 
                 <div class="profile-avatar">S</div>
             </header>
-
             <section class="conversation" id="conversationArea">
 
                 <div class="welcome-screen" id="welcomeScreen">
@@ -67,7 +178,7 @@
                         Ask questions, understand concepts and learn better.
                     </p>
 
-                    
+
                     <div class="suggestion-grid">
 
                         <button class="suggestion-card"
@@ -163,7 +274,8 @@
         </main>
     </div>
 
-    
+
+
 
 <!-- Markdown Renderer -->
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
@@ -185,6 +297,7 @@
 <script src="js/storage.js"></script>
 <script src="js/chat.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/auth.js"></script>
 <script src="js/app.js"></script>
 
 

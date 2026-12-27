@@ -5,25 +5,51 @@ console.log("StudyMate AI is starting...");
 // CONFIGURATION
 // =========================================
 
-const API_URL = "http://localhost:5000/api/chat/stream";
-const PDF_UPLOAD_URL = "http://localhost:5000/api/upload/pdf";
-const BACKEND_URL = "http://localhost:5000";
-
-
+const BACKEND_URL = "http://127.0.0.1:5000";
+const API_URL = `${BACKEND_URL}/api/chat/stream`;
+const PDF_UPLOAD_URL = `${BACKEND_URL}/api/upload/pdf`;
 const CHAT_API_URL = `${BACKEND_URL}/api/chats`;
+
+// =========================================
+// DATABASE RESPONSE NORMALIZATION
+// =========================================
+
+function normalizeChat(chat) {
+    return {
+        ...chat,
+        id: chat.id ?? chat.chat_id,
+        title: chat.title,
+        createdAt: chat.createdAt ?? chat.created_at,
+        updatedAt: chat.updatedAt ?? chat.updated_at
+    };
+}
+
+function normalizeMessage(message) {
+    return {
+        ...message,
+        id: message.id ?? message.messageId ?? message.message_id,
+        role: message.role,
+        content: message.content,
+        attachment: message.attachment,
+        createdAt: message.createdAt ?? message.created_at
+    };
+}
+
+// =========================================
+// DATABASE OPERATIONS
+// =========================================
 
 // Save a chat to SQLite.
 async function saveChatToDatabase(chat) {
     const response = await fetch(CHAT_API_URL, {
         method: "POST",
+        credentials: "include",
         headers: {
             "Content-Type": "application/json"
         },
         body: JSON.stringify({
-            id: chat.id,
-            title: chat.title,
-            createdAt: chat.createdAt,
-            updatedAt: chat.updatedAt
+            chatId: chat.id,
+            title: chat.title
         })
     });
 
@@ -41,6 +67,7 @@ async function saveMessageToDatabase(chatId, message) {
         `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages`,
         {
             method: "POST",
+            credentials: "include",
             headers: {
                 "Content-Type": "application/json"
             },
@@ -66,7 +93,10 @@ async function saveMessageToDatabase(chatId, message) {
 async function deleteChatFromDatabase(chatId) {
     const response = await fetch(
         `${CHAT_API_URL}/${encodeURIComponent(chatId)}`,
-        { method: "DELETE" }
+        {
+            method: "DELETE",
+            credentials: "include"
+        }
     );
 
     if (!response.ok) {
@@ -77,12 +107,13 @@ async function deleteChatFromDatabase(chatId) {
 }
 
 
-// Update a user message and remove subsequent messages in SQLite.
+// Update a user message in SQLite.
 async function updateMessageInDatabase(chatId, messageId, payload) {
     const response = await fetch(
         `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`,
         {
             method: "PUT",
+            credentials: "include",
             headers: {
                 "Content-Type": "application/json"
             },
@@ -98,12 +129,13 @@ async function updateMessageInDatabase(chatId, messageId, payload) {
 }
 
 
-// Delete messages after a specific message in SQLite (used for regeneration).
+// Delete messages after a specific message.
 async function deleteMessagesAfterInDatabase(chatId, messageId, updatedAt) {
     const response = await fetch(
         `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages/after/${encodeURIComponent(messageId)}`,
         {
             method: "DELETE",
+            credentials: "include",
             headers: {
                 "Content-Type": "application/json"
             },
@@ -121,11 +153,12 @@ async function deleteMessagesAfterInDatabase(chatId, messageId, updatedAt) {
 
 // Fetch all chats from SQLite.
 async function fetchChatsFromDatabase() {
-
-    const response = await fetch(CHAT_API_URL);
+    const response = await fetch(CHAT_API_URL, {
+        credentials: "include"
+    });
 
     if (!response.ok) {
-        throw new Error("Failed to fetch chats.");
+        throw new Error(`Failed to fetch chats. Status: ${response.status}`);
     }
 
     const result = await response.json();
@@ -134,19 +167,21 @@ async function fetchChatsFromDatabase() {
         throw new Error("Invalid chat history response.");
     }
 
-    return result.chats;
+    return result.chats.map(normalizeChat);
 }
 
 
-// Fetch messages for one chat from SQLite.
+// Fetch messages for one chat.
 async function fetchMessagesFromDatabase(chatId) {
-
     const response = await fetch(
-        `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages`
+        `${CHAT_API_URL}/${encodeURIComponent(chatId)}/messages`,
+        {
+            credentials: "include"
+        }
     );
 
     if (!response.ok) {
-        throw new Error("Failed to fetch chat messages.");
+        throw new Error(`Failed to fetch messages. Status: ${response.status}`);
     }
 
     const result = await response.json();
@@ -155,29 +190,24 @@ async function fetchMessagesFromDatabase(chatId) {
         throw new Error("Invalid chat messages response.");
     }
 
-    return result.messages;
+    return result.messages.map(normalizeMessage);
 }
 
 
 // Migrate existing localStorage chats to SQLite.
 async function migrateChatsToDatabase(localChats) {
+    if (!localChats.length) return;
 
-    if (localChats.length === 0) {
-        return;
-    }
-
-    const response = await fetch(
-        `${CHAT_API_URL}/migrate`,
-        {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                chats: localChats
-            })
-        }
-    );
+    const response = await fetch(`${CHAT_API_URL}/migrate`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            chats: localChats
+        })
+    });
 
     if (!response.ok) {
         throw new Error("Chat migration failed.");
@@ -193,35 +223,29 @@ async function migrateChatsToDatabase(localChats) {
 }
 
 
-// Initialize StudyMate using SQLite as the primary source.
-async function initializeApplication() {
+// =========================================
+// INITIALIZE APPLICATION
+// =========================================
 
+async function initializeApplication() {
     console.log("Initializing database chat history...");
 
-    // Preserve existing localStorage conversations.
     const localChats = StorageManager.loadChats();
 
     try {
-
-        // Step 1: Run legacy localStorage -> SQLite migration ONLY ONCE.
+        // Step 1: Migrate local chats once.
         if (!StorageManager.isMigrated() && localChats.length > 0) {
             await migrateChatsToDatabase(localChats);
             StorageManager.markMigrated();
         }
 
-        // Step 2: Fetch authoritative chats from SQLite.
+        // Step 2: Fetch chats from SQLite.
         const databaseChats = await fetchChatsFromDatabase();
-
-        if (!StorageManager.isMigrated()) {
-            StorageManager.markMigrated();
-        }
 
         // Step 3: Fetch messages for every chat.
         const completeChats = await Promise.all(
             databaseChats.map(async (chat) => {
-
-                const messages =
-                    await fetchMessagesFromDatabase(chat.id);
+                const messages = await fetchMessagesFromDatabase(chat.id);
 
                 return {
                     ...chat,
@@ -230,7 +254,7 @@ async function initializeApplication() {
             })
         );
 
-        // Step 4: Sort conversations by latest update.
+        // Step 4: Sort by latest update.
         completeChats.sort(
             (a, b) =>
                 new Date(b.updatedAt) - new Date(a.updatedAt)
@@ -240,53 +264,46 @@ async function initializeApplication() {
         ChatManager.chats = completeChats;
 
         if (completeChats.length > 0) {
-
             ChatManager.activeChatId = completeChats[0].id;
-
         } else {
-
             const newChat = ChatManager.createChat();
-
             await saveChatToDatabase(newChat);
         }
 
-        // Step 6: Update localStorage backup only
-        // after successful database loading.
+        // Mark migration complete after successful database loading.
+        if (!StorageManager.isMigrated()) {
+            StorageManager.markMigrated();
+        }
+
+        // Step 6: Update localStorage backup.
         StorageManager.saveChats(ChatManager.chats);
 
         console.log("SQLite chat history loaded successfully.");
 
     } catch (error) {
-
         console.error("Database initialization failed:", error);
 
-        // Keep the application usable with localStorage.
+        // Use localStorage as fallback.
         ChatManager.chats = localChats;
 
         if (localChats.length > 0) {
-
             localChats.sort(
                 (a, b) =>
                     new Date(b.updatedAt) - new Date(a.updatedAt)
             );
 
             ChatManager.activeChatId = localChats[0].id;
-
         } else {
-
             ChatManager.createChat();
         }
 
         console.warn("Using localStorage as fallback.");
     }
 
-    // Render the selected conversation.
     loadActiveChat();
-
     updateResponseButton();
 
     checkBackendStatus();
-
     setInterval(checkBackendStatus, 30000);
 
     console.log("StudyMate AI initialized successfully.");
@@ -313,6 +330,7 @@ const sidebar = document.getElementById("sidebar");
 const sidebarToggle = document.getElementById("sidebarToggle");
 const sidebarOverlay = document.getElementById("sidebarOverlay");
 
+
 // =========================================
 // GLOBAL APPLICATION STATE
 // =========================================
@@ -321,27 +339,24 @@ let isResponding = false;
 let isUploading = false;
 let activeController = null;
 
+
 // =========================================
 // PDF UPLOAD
 // =========================================
 
 if (attachButton && pdfInput) {
-
     attachButton.addEventListener("click", function () {
         if (isResponding) {
             alert("Please wait until the current response finishes.");
             return;
         }
 
-        if (isUploading) {
-            return;
-        }
+        if (isUploading) return;
 
         pdfInput.click();
     });
 
     pdfInput.addEventListener("change", async function () {
-
         const file = pdfInput.files[0];
 
         if (!file || isUploading) return;
@@ -367,7 +382,6 @@ if (attachButton && pdfInput) {
         const targetChatId = activeChat.id;
 
         const formData = new FormData();
-
         formData.append("pdf", file);
         formData.append("chatId", targetChatId);
 
@@ -376,21 +390,18 @@ if (attachButton && pdfInput) {
         attachButton.textContent = "...";
 
         try {
-
             const response = await fetch(PDF_UPLOAD_URL, {
                 method: "POST",
+                credentials: "include",
                 body: formData
             });
 
             const result = await response.json();
 
             if (!response.ok || !result.success) {
-                throw new Error(
-                    result.error || "PDF upload failed."
-                );
+                throw new Error(result.error || "PDF upload failed.");
             }
 
-            // Create PDF attachment metadata.
             const attachment = {
                 type: "pdf",
                 documentId: result.documentId,
@@ -400,7 +411,6 @@ if (attachButton && pdfInput) {
                 status: "processed"
             };
 
-            // Save PDF attachment as a chat message (addMessage calls save once).
             const pdfMessage = ChatManager.addMessage(
                 "user",
                 "",
@@ -408,42 +418,30 @@ if (attachButton && pdfInput) {
                 attachment
             );
 
-            // Persist the attachment message to SQLite without blocking UI on error.
             try {
                 await saveMessageToDatabase(targetChatId, pdfMessage);
             } catch (dbError) {
-                console.error(
-                    "Failed to save PDF message to SQLite:",
-                    dbError
-                );
+                console.error("Failed to save PDF message:", dbError);
             }
 
             if (ChatManager.activeChatId === targetChatId) {
-                // Hide welcome screen.
                 UI.hide(welcomeScreen);
-
-                // Display PDF message in conversation.
                 UI.renderMessage(pdfMessage);
             }
 
-            // Update sidebar history.
             updateHistory();
 
             console.log("PDF uploaded:", result);
 
         } catch (error) {
-
             console.error("PDF Upload Error:", error);
-
             alert(error.message || "PDF upload failed.");
 
         } finally {
-
             isUploading = false;
             attachButton.disabled = false;
             attachButton.textContent = "+";
             pdfInput.value = "";
-
         }
     });
 
@@ -456,16 +454,11 @@ if (attachButton && pdfInput) {
 // =========================================
 
 async function checkBackendStatus() {
-
-    const statusElement = document.getElementById(
-        "connectionStatus"
-    );
+    const statusElement = document.getElementById("connectionStatus");
 
     if (!statusElement) return;
 
-    const statusText = statusElement.querySelector(
-        ".status-text"
-    );
+    const statusText = statusElement.querySelector(".status-text");
 
     statusElement.className = "connection-status checking";
 
@@ -474,7 +467,7 @@ async function checkBackendStatus() {
     }
 
     try {
-
+        // Public health endpoint; authentication is not required.
         const response = await fetch(BACKEND_URL);
 
         if (!response.ok) {
@@ -488,17 +481,13 @@ async function checkBackendStatus() {
         }
 
     } catch (error) {
-
         statusElement.className = "connection-status disconnected";
 
         if (statusText) {
             statusText.textContent = "AI Offline";
         }
 
-        console.warn(
-            "Backend connection failed:",
-            error.message
-        );
+        console.warn("Backend connection failed:", error.message);
     }
 }
 
@@ -508,26 +497,16 @@ async function checkBackendStatus() {
 // =========================================
 
 function updateHistory() {
-
     if (!searchInput) return;
 
-    const chats = ChatManager.searchChats(
-        searchInput.value
-    );
+    const chats = ChatManager.searchChats(searchInput.value);
 
-    UI.renderHistory(
-        chats,
-        ChatManager.activeChatId
-    );
+    UI.renderHistory(chats, ChatManager.activeChatId);
 }
 
 
 function loadActiveChat() {
-
-    UI.renderConversation(
-        ChatManager.getMessages()
-    );
-
+    UI.renderConversation(ChatManager.getMessages());
     updateHistory();
 }
 
@@ -536,15 +515,8 @@ function loadActiveChat() {
 // STREAM AI RESPONSE
 // =========================================
 
-async function getAIResponse(
-    message,
-    signal,
-    onChunk,
-    chatId
-) {
-
+async function getAIResponse(message, signal, onChunk, chatId) {
     try {
-
         const messages = ChatManager.getMessages(chatId);
 
         const history = messages.slice(-20).map(item => ({
@@ -553,25 +525,20 @@ async function getAIResponse(
         }));
 
         const response = await fetch(API_URL, {
-
             method: "POST",
-
+            credentials: "include",
             headers: {
                 "Content-Type": "application/json"
             },
-
             signal,
-
             body: JSON.stringify({
                 message,
                 history,
                 chatId
             })
-
         });
 
         if (!response.ok) {
-
             let errorMessage = "Failed to connect to the AI service.";
 
             try {
@@ -581,16 +548,14 @@ async function getAIResponse(
                     errorMessage = errorData.error;
                 }
             } catch {
-                // Keep the default error message.
+                // Keep default error message.
             }
 
             throw new Error(errorMessage);
         }
 
         if (!response.body) {
-            throw new Error(
-                "Streaming is not supported by this browser."
-            );
+            throw new Error("Streaming is not supported by this browser.");
         }
 
         const reader = response.body.getReader();
@@ -600,28 +565,20 @@ async function getAIResponse(
         let complete = false;
 
         while (!complete) {
-
             const { value, done } = await reader.read();
 
             if (done) break;
 
-            buffer += decoder.decode(value, {
-                stream: true
-            });
+            buffer += decoder.decode(value, { stream: true });
 
             const events = buffer.split("\n\n");
-
             buffer = events.pop() || "";
 
             for (const event of events) {
-
                 const lines = event.split("\n");
 
                 for (const line of lines) {
-
-                    if (!line.startsWith("data: ")) {
-                        continue;
-                    }
+                    if (!line.startsWith("data: ")) continue;
 
                     const data = line.slice(6).trim();
 
@@ -645,15 +602,10 @@ async function getAIResponse(
             }
         }
 
-        // Process any remaining buffered event.
-
+        // Process remaining buffered event.
         if (buffer.trim() && !complete) {
-
             for (const line of buffer.split("\n")) {
-
-                if (!line.startsWith("data: ")) {
-                    continue;
-                }
+                if (!line.startsWith("data: ")) continue;
 
                 const data = line.slice(6).trim();
 
@@ -672,9 +624,7 @@ async function getAIResponse(
         }
 
     } catch (error) {
-
         console.error("AI Streaming Error:", error);
-
         throw error;
     }
 }
@@ -685,18 +635,15 @@ async function getAIResponse(
 // =========================================
 
 function updateResponseButton() {
-
     if (!sendButton || !messageInput) return;
 
     if (isResponding) {
-
         sendButton.textContent = "■";
         sendButton.disabled = false;
         sendButton.title = "Stop response";
         sendButton.dataset.action = "stop";
 
     } else {
-
         sendButton.textContent = "↑";
         sendButton.title = "Send message";
         sendButton.dataset.action = "send";
@@ -708,7 +655,6 @@ function updateResponseButton() {
 
 
 function stopAIResponse() {
-
     if (activeController) {
         activeController.abort();
     }
@@ -720,58 +666,44 @@ function stopAIResponse() {
 // =========================================
 
 async function generateResponse(message, options = {}) {
-
-    const chatId =
-        options.chatId || ChatManager.activeChatId;
+    const chatId = options.chatId || ChatManager.activeChatId;
 
     if (!message || isResponding) return;
 
-    const chat = ChatManager.chats.find(
-        item => item.id === chatId
-    );
+    const chat = ChatManager.chats.find(item => item.id === chatId);
 
     if (!chat) return;
 
     isResponding = true;
-
     activeController = new AbortController();
 
     let assistantMessage = null;
     let fullResponse = "";
 
     UI.hide(welcomeScreen);
-
     UI.showTypingIndicator();
-
     updateResponseButton();
 
     try {
-
         await getAIResponse(
             message,
             activeController.signal,
 
             (chunk) => {
-
                 fullResponse += chunk;
 
-                // Create assistant message only once real text arrives.
-
                 if (!assistantMessage && fullResponse.length > 0) {
-
                     assistantMessage = ChatManager.addMessage(
                         "assistant",
                         fullResponse,
                         chatId
                     );
+
                 } else if (assistantMessage) {
                     assistantMessage.content = fullResponse;
                 }
 
-                // Update only the currently active chat.
-
                 if (ChatManager.activeChatId === chatId) {
-
                     UI.removeTypingIndicator();
 
                     UI.renderConversation(
@@ -786,17 +718,13 @@ async function generateResponse(message, options = {}) {
         console.log("AI response completed.");
 
     } catch (error) {
-
         if (error.name === "AbortError") {
-
             console.log("AI response stopped.");
 
         } else {
-
             console.error("Generation failed:", error);
 
             if (!assistantMessage) {
-
                 assistantMessage = ChatManager.addMessage(
                     "assistant",
                     "Sorry, I couldn't connect to the AI service. Please check your backend and try again.",
@@ -804,7 +732,6 @@ async function generateResponse(message, options = {}) {
                 );
 
             } else {
-
                 fullResponse +=
                     "\n\n*Response interrupted because of a connection error.*";
 
@@ -813,11 +740,8 @@ async function generateResponse(message, options = {}) {
         }
 
     } finally {
-
         if (assistantMessage) {
-
-            const finalContent =
-                fullResponse || assistantMessage.content;
+            const finalContent = fullResponse || assistantMessage.content;
 
             if (finalContent && finalContent.trim().length > 0) {
                 assistantMessage.content = finalContent;
@@ -830,27 +754,24 @@ async function generateResponse(message, options = {}) {
                     await saveMessageToDatabase(chatId, assistantMessage);
                 } catch (dbError) {
                     console.error(
-                        "Failed to save assistant message to SQLite:",
+                        "Failed to save assistant message:",
                         dbError
                     );
                 }
+
             } else {
                 ChatManager.removeMessage(assistantMessage.id, chatId);
             }
         }
 
         activeController = null;
-
         isResponding = false;
 
         UI.removeTypingIndicator();
 
         if (ChatManager.activeChatId === chatId) {
-
             loadActiveChat();
-
         } else {
-
             updateHistory();
         }
 
@@ -864,7 +785,6 @@ async function generateResponse(message, options = {}) {
 // =========================================
 
 async function sendMessage(text) {
-
     const message = text.trim();
 
     if (!message || isResponding) return;
@@ -882,26 +802,17 @@ async function sendMessage(text) {
     );
 
     UI.hide(welcomeScreen);
-
     UI.renderMessage(userMessage);
-
     UI.resetInput();
-
     updateHistory();
 
-    // Save user message to SQLite; preserve local copy and continue AI even on DB error.
     try {
         await saveMessageToDatabase(chatId, userMessage);
     } catch (dbError) {
-        console.error(
-            "Failed to save user message to SQLite:",
-            dbError
-        );
+        console.error("Failed to save user message:", dbError);
     }
 
-    await generateResponse(message, {
-        chatId
-    });
+    await generateResponse(message, { chatId });
 }
 
 
@@ -910,22 +821,18 @@ async function sendMessage(text) {
 // =========================================
 
 async function regenerateResponse(messageId) {
-
     if (isResponding) return;
 
     const chatId = ChatManager.activeChatId;
 
-    const chat = ChatManager.chats.find(
-        item => item.id === chatId
-    );
+    const chat = ChatManager.chats.find(item => item.id === chatId);
 
     if (!chat) return;
 
     const messages = chat.messages;
 
     const messageIndex = messages.findIndex(
-        message =>
-            String(message.id) === String(messageId)
+        message => String(message.id) === String(messageId)
     );
 
     if (messageIndex === -1) return;
@@ -934,12 +841,9 @@ async function regenerateResponse(messageId) {
 
     if (targetMessage.role !== "assistant") return;
 
-    // Find preceding user message.
-
     let userIndex = -1;
 
     for (let i = messageIndex - 1; i >= 0; i--) {
-
         if (messages[i].role === "user") {
             userIndex = i;
             break;
@@ -951,17 +855,12 @@ async function regenerateResponse(messageId) {
     const targetUserMessage = messages[userIndex];
     const prompt = targetUserMessage.content;
 
-    // Remove the old response and later messages.
-
     chat.messages = messages.slice(0, userIndex + 1);
-
     chat.updatedAt = new Date().toISOString();
 
     ChatManager.save();
-
     loadActiveChat();
 
-    // Remove outdated responses from SQLite before generating the new answer.
     try {
         await deleteMessagesAfterInDatabase(
             chatId,
@@ -970,14 +869,12 @@ async function regenerateResponse(messageId) {
         );
     } catch (dbError) {
         console.error(
-            "Failed to truncate outdated messages in SQLite:",
+            "Failed to truncate outdated messages:",
             dbError
         );
     }
 
-    await generateResponse(prompt, {
-        chatId
-    });
+    await generateResponse(prompt, { chatId });
 }
 
 
@@ -986,7 +883,6 @@ async function regenerateResponse(messageId) {
 // =========================================
 
 function editMessage(messageId) {
-
     if (isResponding) return;
 
     const chat = ChatManager.getActiveChat();
@@ -1001,19 +897,11 @@ function editMessage(messageId) {
 
     if (!message) return;
 
-    UI.showMessageEditor(
-        message.id,
-        message.content
-    );
+    UI.showMessageEditor(message.id, message.content);
 }
 
 
-// =========================================
-// CANCEL MESSAGE EDIT
-// =========================================
-
 function cancelMessageEdit() {
-
     loadActiveChat();
 }
 
@@ -1023,27 +911,21 @@ function cancelMessageEdit() {
 // =========================================
 
 async function saveEditedMessage(messageId, saveButton) {
-
     if (isResponding) return;
 
     const messageElement = saveButton.closest(".message");
 
     if (!messageElement) return;
 
-    const textarea = messageElement.querySelector(
-        ".message-edit-input"
-    );
+    const textarea = messageElement.querySelector(".message-edit-input");
 
     if (!textarea) return;
 
     const newText = textarea.value.trim();
 
     if (!newText) {
-
         alert("Message cannot be empty.");
-
         textarea.focus();
-
         return;
     }
 
@@ -1062,29 +944,16 @@ async function saveEditedMessage(messageId, saveButton) {
     const oldText = chat.messages[messageIndex].content;
 
     if (newText === oldText) {
-
         loadActiveChat();
-
         return;
     }
 
-    // Update edited message.
-
     chat.messages[messageIndex].content = newText;
+    chat.messages[messageIndex].createdAt = new Date().toISOString();
 
-    chat.messages[messageIndex].createdAt =
-        new Date().toISOString();
-
-    // Remove all messages after the edited message.
-
-    chat.messages = chat.messages.slice(
-        0,
-        messageIndex + 1
-    );
+    chat.messages = chat.messages.slice(0, messageIndex + 1);
 
     chat.updatedAt = new Date().toISOString();
-
-    // Update conversation title if first user message was edited.
 
     const firstUserMessage = chat.messages.find(
         item => item.role === "user"
@@ -1101,10 +970,8 @@ async function saveEditedMessage(messageId, saveButton) {
     }
 
     ChatManager.save();
-
     loadActiveChat();
 
-    // Persist edited message and remove subsequent messages in SQLite.
     try {
         await updateMessageInDatabase(
             chat.id,
@@ -1117,17 +984,10 @@ async function saveEditedMessage(messageId, saveButton) {
             }
         );
     } catch (dbError) {
-        console.error(
-            "Failed to sync edited message to SQLite:",
-            dbError
-        );
+        console.error("Failed to sync edited message:", dbError);
     }
 
-    // Generate a fresh AI response.
-
-    await generateResponse(newText, {
-        chatId: chat.id
-    });
+    await generateResponse(newText, { chatId: chat.id });
 }
 
 
@@ -1136,7 +996,6 @@ async function saveEditedMessage(messageId, saveButton) {
 // =========================================
 
 async function copyMessage(messageId) {
-
     const chat = ChatManager.getActiveChat();
 
     if (!chat) return;
@@ -1148,33 +1007,25 @@ async function copyMessage(messageId) {
     if (!message) return;
 
     try {
-
-        await navigator.clipboard.writeText(
-            message.content
-        );
+        await navigator.clipboard.writeText(message.content);
 
         const button = Array.from(
             document.querySelectorAll("[data-copy-message]")
         ).find(
-            item =>
-                item.dataset.copyMessage === String(messageId)
+            item => item.dataset.copyMessage === String(messageId)
         );
 
         if (button) {
-
             button.textContent = "Copied!";
 
             setTimeout(() => {
-
                 if (button.isConnected) {
                     button.textContent = "Copy";
                 }
-
             }, 1500);
         }
 
     } catch (error) {
-
         console.error("Copy failed:", error);
 
         alert(
@@ -1189,40 +1040,26 @@ async function copyMessage(messageId) {
 // =========================================
 
 if (chatForm && messageInput) {
-
     chatForm.addEventListener("submit", function (event) {
-
         event.preventDefault();
 
         if (isResponding) {
-
             stopAIResponse();
-
             return;
         }
 
         sendMessage(messageInput.value);
     });
 
-
     messageInput.addEventListener("input", function () {
-
         updateResponseButton();
 
         this.style.height = "auto";
-
-        this.style.height =
-            Math.min(this.scrollHeight, 150) + "px";
+        this.style.height = Math.min(this.scrollHeight, 150) + "px";
     });
 
-
     messageInput.addEventListener("keydown", function (event) {
-
-        if (
-            event.key === "Enter" &&
-            !event.shiftKey
-        ) {
-
+        if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
 
             if (!isResponding) {
@@ -1238,13 +1075,11 @@ if (chatForm && messageInput) {
 // =========================================
 
 async function createNewChat() {
-
     if (isResponding) return;
 
     const newChat = ChatManager.createChat();
 
     UI.resetInput();
-
     loadActiveChat();
 
     if (messageInput) {
@@ -1254,7 +1089,7 @@ async function createNewChat() {
     try {
         await saveChatToDatabase(newChat);
     } catch (dbError) {
-        console.error("Failed to save new chat to SQLite:", dbError);
+        console.error("Failed to save new chat:", dbError);
     }
 
     console.log("New conversation created.");
@@ -1262,11 +1097,7 @@ async function createNewChat() {
 
 
 if (newChatButton) {
-
-    newChatButton.addEventListener(
-        "click",
-        createNewChat
-    );
+    newChatButton.addEventListener("click", createNewChat);
 }
 
 
@@ -1275,11 +1106,7 @@ if (newChatButton) {
 // =========================================
 
 if (searchInput) {
-
-    searchInput.addEventListener(
-        "input",
-        updateHistory
-    );
+    searchInput.addEventListener("input", updateHistory);
 }
 
 
@@ -1288,159 +1115,84 @@ if (searchInput) {
 // =========================================
 
 if (messageList) {
+    messageList.addEventListener("click", async function (event) {
 
-    messageList.addEventListener(
-        "click",
-        async function (event) {
+        const previewButton = event.target.closest("[data-preview-pdf]");
 
-            // PDF PREVIEW
-
-            const previewButton = event.target.closest(
-                "[data-preview-pdf]"
-            );
-
-            if (previewButton) {
-
-                UI.openPdfPreview(
-                    previewButton.dataset.previewPdf
-                );
-
-                return;
-            }
-
-            // EDIT MESSAGE
-
-            const editButton = event.target.closest(
-                "[data-edit-message]"
-            );
-
-            if (editButton) {
-
-                editMessage(
-                    editButton.dataset.editMessage
-                );
-
-                return;
-            }
-
-
-            // CANCEL EDIT
-
-            const cancelButton = event.target.closest(
-                "[data-cancel-message-edit]"
-            );
-
-            if (cancelButton) {
-
-                cancelMessageEdit();
-
-                return;
-            }
-
-
-            // SAVE EDIT
-
-            const saveButton = event.target.closest(
-                "[data-save-message-edit]"
-            );
-
-            if (saveButton) {
-
-                await saveEditedMessage(
-                    saveButton.dataset.saveMessageEdit,
-                    saveButton
-                );
-
-                return;
-            }
-
-
-            // COPY CODE
-
-            const codeButton = event.target.closest(
-                "[data-copy-code]"
-            );
-
-            if (codeButton) {
-
-                const wrapper = codeButton.closest(
-                    ".code-block-wrapper"
-                );
-
-                const codeBlock = wrapper?.querySelector(
-                    "pre code"
-                );
-
-                if (codeBlock) {
-
-                    try {
-
-                        await navigator.clipboard.writeText(
-                            codeBlock.textContent
-                        );
-
-                        codeButton.textContent = "Copied!";
-
-                        codeButton.classList.add("copied");
-
-                        setTimeout(() => {
-
-                            if (codeButton.isConnected) {
-
-                                codeButton.textContent = "Copy";
-
-                                codeButton.classList.remove(
-                                    "copied"
-                                );
-                            }
-
-                        }, 1500);
-
-                    } catch (error) {
-
-                        console.error(
-                            "Code copy failed:",
-                            error
-                        );
-                    }
-                }
-
-                return;
-            }
-
-
-            // COPY AI MESSAGE
-
-            const copyButton = event.target.closest(
-                "[data-copy-message]"
-            );
-
-            if (copyButton) {
-
-                await copyMessage(
-                    copyButton.dataset.copyMessage
-                );
-
-                return;
-            }
-
-
-            // REGENERATE AI RESPONSE
-
-            const regenerateButton = event.target.closest(
-                "[data-regenerate-message]"
-            );
-
-            if (regenerateButton) {
-
-                await regenerateResponse(
-                    regenerateButton.dataset.regenerateMessage
-                );
-
-                return;
-            }
+        if (previewButton) {
+            UI.openPdfPreview(previewButton.dataset.previewPdf);
+            return;
         }
-    );
+
+        const editButton = event.target.closest("[data-edit-message]");
+
+        if (editButton) {
+            editMessage(editButton.dataset.editMessage);
+            return;
+        }
+
+        const cancelButton = event.target.closest("[data-cancel-message-edit]");
+
+        if (cancelButton) {
+            cancelMessageEdit();
+            return;
+        }
+
+        const saveButton = event.target.closest("[data-save-message-edit]");
+
+        if (saveButton) {
+            await saveEditedMessage(
+                saveButton.dataset.saveMessageEdit,
+                saveButton
+            );
+            return;
+        }
+
+        const codeButton = event.target.closest("[data-copy-code]");
+
+        if (codeButton) {
+            const wrapper = codeButton.closest(".code-block-wrapper");
+            const codeBlock = wrapper?.querySelector("pre code");
+
+            if (codeBlock) {
+                try {
+                    await navigator.clipboard.writeText(codeBlock.textContent);
+
+                    codeButton.textContent = "Copied!";
+                    codeButton.classList.add("copied");
+
+                    setTimeout(() => {
+                        if (codeButton.isConnected) {
+                            codeButton.textContent = "Copy";
+                            codeButton.classList.remove("copied");
+                        }
+                    }, 1500);
+
+                } catch (error) {
+                    console.error("Code copy failed:", error);
+                }
+            }
+
+            return;
+        }
+
+        const copyButton = event.target.closest("[data-copy-message]");
+
+        if (copyButton) {
+            await copyMessage(copyButton.dataset.copyMessage);
+            return;
+        }
+
+        const regenerateButton = event.target.closest(
+            "[data-regenerate-message]"
+        );
+
+        if (regenerateButton) {
+            await regenerateResponse(
+                regenerateButton.dataset.regenerateMessage
+            );
+        }
+    });
 }
 
 
@@ -1449,103 +1201,83 @@ if (messageList) {
 // =========================================
 
 if (historyList) {
+    historyList.addEventListener("click", async function (event) {
 
-    historyList.addEventListener(
-        "click",
-        async function (event) {
+        // DELETE CHAT
+        const deleteButton = event.target.closest("[data-delete-chat]");
 
-            // DELETE CHAT
+        if (deleteButton) {
+            if (isResponding) return;
 
-            const deleteButton = event.target.closest(
-                "[data-delete-chat]"
+            const chatId = deleteButton.dataset.deleteChat;
+
+            const chat = ChatManager.chats.find(
+                item => item.id === chatId
             );
 
-            if (deleteButton) {
+            if (!chat) return;
 
-                if (isResponding) return;
+            const confirmed = confirm(
+                `Delete "${chat.title}"? This cannot be undone.`
+            );
 
-                const chatId = deleteButton.dataset.deleteChat;
+            if (!confirmed) return;
 
-                const chat = ChatManager.chats.find(
-                    item => item.id === chatId
+            try {
+                await deleteChatFromDatabase(chatId);
+
+            } catch (dbError) {
+                console.error("Failed to delete chat:", dbError);
+
+                alert(
+                    "Unable to delete this chat from the database. Please make sure the backend is running and try again."
                 );
-
-                if (!chat) return;
-
-                const confirmed = confirm(
-                    `Delete "${chat.title}"? This cannot be undone.`
-                );
-
-                if (!confirmed) return;
-
-                try {
-                    await deleteChatFromDatabase(chatId);
-                } catch (dbError) {
-                    console.error(
-                        "Failed to delete chat from SQLite:",
-                        dbError
-                    );
-                    alert(
-                        "Unable to delete this chat from the database. Please make sure the backend is running and try again."
-                    );
-                    return;
-                }
-
-                const existingIds = new Set(
-                    ChatManager.chats.map(item => item.id)
-                );
-
-                ChatManager.deleteChat(chatId);
-
-                // If deleting the last chat created a new fallback chat, persist it.
-                const activeChat = ChatManager.getActiveChat();
-                if (activeChat && !existingIds.has(activeChat.id)) {
-                    try {
-                        await saveChatToDatabase(activeChat);
-                    } catch (dbError) {
-                        console.error(
-                            "Failed to save fallback chat to SQLite:",
-                            dbError
-                        );
-                    }
-                }
-
-                UI.resetInput();
-
-                loadActiveChat();
-
-                console.log("Conversation deleted.");
 
                 return;
             }
 
-
-            // OPEN CHAT
-
-            const openButton = event.target.closest(
-                "[data-chat-id]"
+            const existingIds = new Set(
+                ChatManager.chats.map(item => item.id)
             );
 
-            if (openButton) {
+            ChatManager.deleteChat(chatId);
 
-                if (isResponding) return;
+            const activeChat = ChatManager.getActiveChat();
 
-                const chatId = openButton.dataset.chatId;
-
-                if (ChatManager.switchChat(chatId)) {
-
-                    UI.resetInput();
-
-                    loadActiveChat();
-
-                    console.log(
-                        "Conversation switched:",
-                        chatId
+            if (activeChat && !existingIds.has(activeChat.id)) {
+                try {
+                    await saveChatToDatabase(activeChat);
+                } catch (dbError) {
+                    console.error(
+                        "Failed to save fallback chat:",
+                        dbError
                     );
                 }
             }
+
+            UI.resetInput();
+            loadActiveChat();
+
+            console.log("Conversation deleted.");
+            return;
         }
-    );
+
+        // OPEN CHAT
+        const openButton = event.target.closest("[data-chat-id]");
+
+        if (openButton) {
+            if (isResponding) return;
+
+            const chatId = openButton.dataset.chatId;
+
+            if (ChatManager.switchChat(chatId)) {
+                UI.resetInput();
+                loadActiveChat();
+
+                console.log("Conversation switched:", chatId);
+            }
+        }
+    });
 }
 
 
@@ -1553,21 +1285,17 @@ if (historyList) {
 // SUGGESTION CARDS
 // =========================================
 
-document.querySelectorAll(".suggestion-card").forEach(
-    card => {
+document.querySelectorAll(".suggestion-card").forEach(card => {
+    card.addEventListener("click", function () {
+        if (isResponding) return;
 
-        card.addEventListener("click", function () {
+        const prompt = this.dataset.prompt;
 
-            if (isResponding) return;
-
-            const prompt = this.dataset.prompt;
-
-            if (prompt) {
-                sendMessage(prompt);
-            }
-        });
-    }
-);
+        if (prompt) {
+            sendMessage(prompt);
+        }
+    });
+});
 
 
 // =========================================
@@ -1575,79 +1303,44 @@ document.querySelectorAll(".suggestion-card").forEach(
 // =========================================
 
 function openSidebar() {
-
-    if (!sidebar || !sidebarOverlay || !sidebarToggle) {
-        return;
-    }
+    if (!sidebar || !sidebarOverlay || !sidebarToggle) return;
 
     sidebar.classList.add("open");
-
     sidebarOverlay.classList.add("active");
 
-    sidebarToggle.setAttribute(
-        "aria-expanded",
-        "true"
-    );
-
-    sidebarToggle.setAttribute(
-        "aria-label",
-        "Close navigation menu"
-    );
+    sidebarToggle.setAttribute("aria-expanded", "true");
+    sidebarToggle.setAttribute("aria-label", "Close navigation menu");
 }
 
 
 function closeSidebar() {
-
-    if (!sidebar || !sidebarOverlay || !sidebarToggle) {
-        return;
-    }
+    if (!sidebar || !sidebarOverlay || !sidebarToggle) return;
 
     sidebar.classList.remove("open");
-
     sidebarOverlay.classList.remove("active");
 
-    sidebarToggle.setAttribute(
-        "aria-expanded",
-        "false"
-    );
-
-    sidebarToggle.setAttribute(
-        "aria-label",
-        "Open navigation menu"
-    );
+    sidebarToggle.setAttribute("aria-expanded", "false");
+    sidebarToggle.setAttribute("aria-label", "Open navigation menu");
 }
 
 
 if (sidebarToggle) {
-
-    sidebarToggle.addEventListener(
-        "click",
-        function () {
-
-            if (sidebar?.classList.contains("open")) {
-
-                closeSidebar();
-
-            } else {
-
-                openSidebar();
-            }
+    sidebarToggle.addEventListener("click", function () {
+        if (sidebar?.classList.contains("open")) {
+            closeSidebar();
+        } else {
+            openSidebar();
         }
-    );
+    });
 }
 
 
 if (sidebarOverlay) {
-
-    sidebarOverlay.addEventListener(
-        "click",
-        closeSidebar
-    );
+    sidebarOverlay.addEventListener("click", closeSidebar);
 }
 
 
 document.addEventListener("keydown", function (event) {
-
     if (event.key === "Escape") {
         closeSidebar();
     }
@@ -1655,46 +1348,32 @@ document.addEventListener("keydown", function (event) {
 
 
 if (newChatButton) {
-
-    newChatButton.addEventListener(
-        "click",
-        closeSidebar
-    );
+    newChatButton.addEventListener("click", closeSidebar);
 }
 
 
 if (historyList) {
-
-    historyList.addEventListener(
-        "click",
-        function (event) {
-
-            if (
-                event.target.closest("[data-chat-id]") ||
-                event.target.closest("[data-delete-chat]")
-            ) {
-
-                closeSidebar();
-            }
+    historyList.addEventListener("click", function (event) {
+        if (
+            event.target.closest("[data-chat-id]") ||
+            event.target.closest("[data-delete-chat]")
+        ) {
+            closeSidebar();
         }
-    );
+    });
 }
 
 
 window.addEventListener("resize", function () {
-
     if (window.innerWidth > 650) {
         closeSidebar();
     }
 });
 
-console.log(
-    "[StudyMate UI] Responsive sidebar initialized."
-);
+
+console.log("[StudyMate UI] Responsive sidebar initialized.");
 
 
 // =========================================
 // INITIALIZE APPLICATION
 // =========================================
-
-initializeApplication();
