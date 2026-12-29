@@ -9,6 +9,8 @@ const AUTH_BASE_URL = "http://127.0.0.1:5000/api/auth";
 const authScreen = document.getElementById("authScreen");
 const appShell = document.getElementById("appShell");
 
+const authLoading = document.getElementById("authLoading");
+
 const loginForm = document.getElementById("loginForm");
 const registerForm = document.getElementById("registerForm");
 
@@ -31,11 +33,13 @@ let applicationInitialized = false;
 // ============================================
 
 function showAuthenticationScreen() {
+    authLoading.hidden = true;
     authScreen.hidden = false;
     appShell.style.display = "none";
 }
 
 function showApplicationScreen() {
+    authLoading.hidden = true;
     authScreen.hidden = true;
     appShell.style.display = "";
 }
@@ -115,8 +119,14 @@ async function enterApplication() {
 // CHECK EXISTING SESSION
 // ============================================
 
-async function checkAuthentication() {
-    try {
+    async function checkAuthentication() {
+
+        // Show loading screen while checking the session.
+        authLoading.hidden = false;
+        authScreen.hidden = true;
+        appShell.style.display = "none";
+
+        try {
         const response = await fetch(`${AUTH_BASE_URL}/me`, {
             method: "GET",
             credentials: "include"

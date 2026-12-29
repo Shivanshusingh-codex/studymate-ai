@@ -12,8 +12,14 @@
 </head>
 <body>
 
-        <!-- AUTHENTICATION SCREEN -->
-    <section id="authScreen" class="auth-screen">
+<!-------------- AUTHENTICATION SCREEN --------------->
+    <div id="authLoading" class="auth-screen">
+        <div class="auth-card">
+            <h2>StudyMate AI</h2>
+            <p>Checking your session...</p>
+        </div>
+    </div>
+    <section id="authScreen" class="auth-screen" hidden>
 
         <div class="auth-card">
 
@@ -23,7 +29,7 @@
                 <p>Your personal AI study assistant</p>
             </div>
 
-        <!-- LOGIN FORM -->
+<!----------------- LOGIN FORM ------------------------>
             <form id="loginForm" class="auth-form">
 
                 <h2>Welcome back</h2>

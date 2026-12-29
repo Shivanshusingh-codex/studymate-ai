@@ -83,3 +83,9 @@ backend/database/*.db-wal
 
 # Uploaded PDF documents
 backend/uploads/
+
+# Local database backups
+/backups/
+
+# Temporary database verification script
+/backend/check-relations.js
