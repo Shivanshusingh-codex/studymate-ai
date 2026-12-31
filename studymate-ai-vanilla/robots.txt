@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://studymate-ai-frontend-yfsb.onrender.com/sitemap.xml
