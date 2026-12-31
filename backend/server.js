@@ -71,6 +71,11 @@ const supabase = createClient(
 
 const app = express();
 
+// Trust Render's reverse proxy in production.
+if (process.env.NODE_ENV === "production") {
+    app.set("trust proxy", 1);
+}
+
 app.disable("x-powered-by");
 
 const developmentOrigins = [
