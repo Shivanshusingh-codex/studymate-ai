@@ -26,6 +26,7 @@ const loginError = document.getElementById("loginError");
 const registerError = document.getElementById("registerError");
 
 let applicationInitialized = false;
+let currentUserId = null;
 
 
 // ============================================
@@ -96,15 +97,27 @@ async function authRequest(endpoint, data) {
 // INITIALIZE CHAT AFTER AUTHENTICATION
 // ============================================
 
-async function enterApplication() {
-    showApplicationScreen();
+async function enterApplication(user) {
+    if (!user || !user.userId) {
+        throw new Error("Authenticated user information is missing.");
+    }
 
-    if (applicationInitialized) return;
+    currentUserId = String(user.userId);
+    StorageManager.setUserId(currentUserId);
+
+    if (applicationInitialized) {
+        showApplicationScreen();
+        return;
+    }
 
     applicationInitialized = true;
 
     try {
+        // Load the authenticated user's chats first.
         await initializeApplication();
+
+        // Display the application only after initialization.
+        showApplicationScreen();
 
     } catch (error) {
         applicationInitialized = false;
@@ -113,8 +126,6 @@ async function enterApplication() {
         console.error("Application initialization failed:", error);
     }
 }
-
-
 // ============================================
 // CHECK EXISTING SESSION
 // ============================================
@@ -141,7 +152,7 @@ async function enterApplication() {
 
         if (result.success && result.user) {
             console.log("Authenticated user:", result.user.email);
-            await enterApplication();
+            await enterApplication(result.user);
         } else {
             showAuthenticationScreen();
         }
@@ -170,7 +181,7 @@ loginForm.addEventListener("submit", async (event) => {
     const password = document.getElementById("loginPassword").value;
 
     try {
-        await authRequest("login", {
+        const result = await authRequest("login", {
             email,
             password
         });
@@ -179,7 +190,7 @@ loginForm.addEventListener("submit", async (event) => {
 
         loginForm.reset();
 
-        await enterApplication();
+        await enterApplication(result.user);
 
     } catch (error) {
         loginError.textContent = error.message;
@@ -220,7 +231,7 @@ registerForm.addEventListener("submit", async (event) => {
         // Step 2: Automatically log in.
         registerButton.textContent = "Signing in...";
 
-        await authRequest("login", {
+        const loginResult = await authRequest("login", {
             email,
             password
         });
@@ -229,7 +240,7 @@ registerForm.addEventListener("submit", async (event) => {
 
         registerForm.reset();
 
-        await enterApplication();
+        await enterApplication(loginResult.user);
 
     } catch (error) {
         registerError.textContent = error.message;
@@ -249,6 +260,11 @@ logoutButton.addEventListener("click", async () => {
         });
 
         applicationInitialized = false;
+        currentUserId = null;
+        StorageManager.currentUserId = null;
+
+        ChatManager.chats = [];
+        ChatManager.activeChatId = null;
         showAuthenticationScreen();
 
         console.log("Logged out successfully.");

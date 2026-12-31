@@ -1,21 +1,44 @@
 const StorageManager = {
-    STORAGE_KEY: "studymate_chats",
-    MIGRATION_FLAG_KEY: "studymate_sqlite_migrated_v1",
+    BASE_STORAGE_KEY: "studymate_chats",
+    BASE_MIGRATION_KEY: "studymate_migrated_v2",
+    currentUserId: null,
 
-    // Check whether legacy localStorage chats were already migrated to SQLite
+    setUserId(userId) {
+        if (typeof userId !== "string" || !userId.trim()) {
+            throw new Error("Valid user ID is required for storage.");
+        }
+
+        this.currentUserId = userId;
+    },
+
+    getStorageKey() {
+        if (!this.currentUserId) {
+            throw new Error("Storage user is not initialized.");
+        }
+
+        return `${this.BASE_STORAGE_KEY}_${this.currentUserId}`;
+    },
+
+    getMigrationKey() {
+        if (!this.currentUserId) {
+            throw new Error("Storage user is not initialized.");
+        }
+
+        return `${this.BASE_MIGRATION_KEY}_${this.currentUserId}`;
+    },
+
     isMigrated() {
         try {
-            return localStorage.getItem(this.MIGRATION_FLAG_KEY) === "true";
+            return localStorage.getItem(this.getMigrationKey()) === "true";
         } catch (error) {
             console.error("Failed to read migration status:", error);
             return false;
         }
     },
 
-    // Record completion of the one-time legacy migration
     markMigrated() {
         try {
-            localStorage.setItem(this.MIGRATION_FLAG_KEY, "true");
+            localStorage.setItem(this.getMigrationKey(), "true");
             return true;
         } catch (error) {
             console.error("Failed to save migration status:", error);
@@ -23,10 +46,9 @@ const StorageManager = {
         }
     },
 
-    // Get all saved conversations
     loadChats() {
         try {
-            const savedData = localStorage.getItem(this.STORAGE_KEY);
+            const savedData = localStorage.getItem(this.getStorageKey());
 
             if (!savedData) return [];
 
@@ -39,11 +61,10 @@ const StorageManager = {
         }
     },
 
-    // Save all conversations
     saveChats(chats) {
         try {
             localStorage.setItem(
-                this.STORAGE_KEY,
+                this.getStorageKey(),
                 JSON.stringify(chats)
             );
 
@@ -54,9 +75,12 @@ const StorageManager = {
         }
     },
 
-    // Remove all saved conversations
     clearAll() {
-        localStorage.removeItem(this.STORAGE_KEY);
+        try {
+            localStorage.removeItem(this.getStorageKey());
+        } catch (error) {
+            console.error("Failed to clear chats:", error);
+        }
     }
 };
 
