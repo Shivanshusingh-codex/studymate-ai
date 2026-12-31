@@ -1,54 +1,177 @@
 
 // ============================================
 // STUDYMATE AI - BACKEND SERVER
+// PostgreSQL + Supabase Private Storage
 // ============================================
 
-// Load environment variables
 require("dotenv").config();
 
-// Import packages
 const express = require("express");
 const cors = require("cors");
 const { GoogleGenAI } = require("@google/genai");
 const multer = require("multer");
-const fs = require("fs");
-const path = require("path");
 const crypto = require("crypto");
 const { createWorker } = require("tesseract.js");
 const { promisify } = require("util");
 const { createCanvas } = require("@napi-rs/canvas");
 const { rateLimit } = require("express-rate-limit");
 const helmet = require("helmet");
+const { createClient } = require("@supabase/supabase-js");
 
-// Database: PostgreSQL only
 const pool = require("./database/postgres");
 
 const scryptAsync = promisify(crypto.scrypt);
 
 // ============================================
-// INITIALIZE EXPRESS
+// ENVIRONMENT CONFIGURATION
+// ============================================
+
+const PORT = process.env.PORT || 5000;
+const MODEL_NAME = "gemini-3.5-flash-lite";
+const MAX_EXTRACTED_CHARACTERS = 100000;
+const MAX_PDF_SIZE = 10 * 1024 * 1024;
+const MAX_PDF_PAGES = 100;
+
+if (!process.env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY is missing in .env");
+}
+
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_SERVICE_ROLE_KEY =
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+const SUPABASE_STORAGE_BUCKET =
+    process.env.SUPABASE_STORAGE_BUCKET;
+
+if (
+    !SUPABASE_URL ||
+    !SUPABASE_SERVICE_ROLE_KEY ||
+    !SUPABASE_STORAGE_BUCKET
+) {
+    throw new Error("Supabase Storage configuration is missing.");
+}
+
+const ai = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY
+});
+
+const supabase = createClient(
+    SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY,
+    {
+        auth: {
+            autoRefreshToken: false,
+            persistSession: false
+        }
+    }
+);
+
+// ============================================
+// EXPRESS SECURITY CONFIGURATION
 // ============================================
 
 const app = express();
 
-app.use(
-    helmet({
-        contentSecurityPolicy: {
-            directives: {
-                ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-                "frame-ancestors": [
-                    "'self'",
-                    "http://127.0.0.1:5500",
-                    "http://localhost:5500"
-                ]
-            }
-        },
-        frameguard: false
-    })
+app.disable("x-powered-by");
+
+const developmentOrigins = [
+    "http://localhost:8080",
+    "http://localhost:5500",
+    "http://localhost:5501",
+    "http://127.0.0.1:8080",
+    "http://127.0.0.1:5500",
+    "http://127.0.0.1:5501"
+];
+
+const configuredOrigins = (process.env.FRONTEND_ORIGINS || "")
+    .split(",")
+    .map(origin => origin.trim())
+    .filter(Boolean);
+
+for (const origin of configuredOrigins) {
+    try {
+        const parsed = new URL(origin);
+
+        if (
+            parsed.origin !== origin ||
+            (
+                process.env.NODE_ENV === "production" &&
+                parsed.protocol !== "https:"
+            )
+        ) {
+            throw new Error();
+        }
+    } catch {
+        throw new Error(`Invalid FRONTEND_ORIGINS entry: ${origin}`);
+    }
+}
+
+if (
+    process.env.NODE_ENV === "production" &&
+    configuredOrigins.length === 0
+) {
+    throw new Error(
+        "FRONTEND_ORIGINS must be configured in production."
+    );
+}
+
+const allowedOrigins = new Set(
+    process.env.NODE_ENV === "production"
+        ? configuredOrigins
+        : [...developmentOrigins, ...configuredOrigins]
 );
 
+// Security headers
+app.use(helmet({
+    contentSecurityPolicy: {
+        directives: {
+            ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+            "frame-ancestors": ["'self'", ...allowedOrigins]
+        }
+    },
+    frameguard: false
+}));
+
+// CORS — configure only once
+app.use(cors({
+    origin: (origin, callback) => {
+        if (!origin || allowedOrigins.has(origin)) {
+            return callback(null, true);
+        }
+
+        return callback(null, false);
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"]
+}));
+
+app.use(express.json({ limit: "1mb" }));
+
 // ============================================
-// AUTH RATE LIMITING
+// CSRF PROTECTION
+// ============================================
+
+app.use((req, res, next) => {
+    const safeMethods = ["GET", "HEAD", "OPTIONS"];
+
+    if (safeMethods.includes(req.method)) {
+        return next();
+    }
+
+    const origin = req.get("Origin");
+
+    if (!origin || !allowedOrigins.has(origin)) {
+        return res.status(403).json({
+            success: false,
+            error: "Request blocked by security policy."
+        });
+    }
+
+    next();
+});
+
+// ============================================
+// RATE LIMITING
 // ============================================
 
 const loginLimiter = rateLimit({
@@ -90,6 +213,10 @@ async function hashPassword(password) {
 }
 
 async function verifyPassword(password, storedHash) {
+    if (typeof storedHash !== "string") {
+        return false;
+    }
+
     const parts = storedHash.split(":");
 
     if (parts.length !== 3 || parts[0] !== "scrypt") {
@@ -99,10 +226,7 @@ async function verifyPassword(password, storedHash) {
     const salt = Buffer.from(parts[1], "hex");
     const originalHash = Buffer.from(parts[2], "hex");
 
-    if (
-        salt.length !== 16 ||
-        originalHash.length !== 64
-    ) {
+    if (salt.length !== 16 || originalHash.length !== 64) {
         return false;
     }
 
@@ -124,9 +248,8 @@ async function verifyPassword(password, storedHash) {
 
 function getSessionToken(req) {
     const cookieHeader = req.headers.cookie || "";
-    const cookies = cookieHeader.split(";");
 
-    for (const cookie of cookies) {
+    for (const cookie of cookieHeader.split(";")) {
         const trimmedCookie = cookie.trim();
 
         if (trimmedCookie.startsWith("studymate_session=")) {
@@ -149,7 +272,10 @@ async function requireAuth(req, res, next) {
     try {
         const sessionToken = getSessionToken(req);
 
-        if (!sessionToken || !/^[a-f0-9]{64}$/i.test(sessionToken)) {
+        if (
+            !sessionToken ||
+            !/^[a-f0-9]{64}$/i.test(sessionToken)
+        ) {
             return res.status(401).json({
                 success: false,
                 error: "Authentication required."
@@ -165,8 +291,8 @@ async function requireAuth(req, res, next) {
             `
             SELECT
                 users.user_id AS "userId",
-                users.name AS name,
-                users.email AS email
+                users.name,
+                users.email
             FROM public.sessions
             JOIN public.users
                 ON public.users.user_id = public.sessions.user_id
@@ -205,7 +331,7 @@ const upload = multer({
     storage: multer.memoryStorage(),
 
     limits: {
-        fileSize: 10 * 1024 * 1024
+        fileSize: MAX_PDF_SIZE
     },
 
     fileFilter: (req, file, callback) => {
@@ -223,16 +349,40 @@ const upload = multer({
     }
 });
 
-// Store original PDF files on the server.
-const PDF_STORAGE_DIR = path.join(
-    __dirname,
-    "uploads",
-    "pdfs"
-);
+// ============================================
+// PDF STORAGE HELPERS
+// ============================================
 
-fs.mkdirSync(PDF_STORAGE_DIR, { recursive: true });
+async function uploadPDFToStorage(storagePath, buffer) {
+    const { error } = await supabase.storage
+        .from(SUPABASE_STORAGE_BUCKET)
+        .upload(storagePath, buffer, {
+            contentType: "application/pdf",
+            upsert: false
+        });
 
-const MAX_EXTRACTED_CHARACTERS = 100000;
+    if (error) {
+        throw error;
+    }
+}
+
+async function removePDFsFromStorage(paths) {
+    const validPaths = paths.filter(
+        item => typeof item === "string" && item.trim()
+    );
+
+    if (validPaths.length === 0) {
+        return;
+    }
+
+    const { error } = await supabase.storage
+        .from(SUPABASE_STORAGE_BUCKET)
+        .remove(validPaths);
+
+    if (error) {
+        throw error;
+    }
+}
 
 // ============================================
 // RETRIEVE UPLOADED PDF FOR A CHAT
@@ -265,62 +415,28 @@ async function getUploadedDocument(chatId, userId) {
 }
 
 // ============================================
-// MIDDLEWARE
+// GEMINI API RATE LIMITER
 // ============================================
 
-const allowedOrigins = new Set([
-    "http://localhost:8080",
-    "http://localhost:5500",
-    "http://localhost:5501",
-    "http://127.0.0.1:8080",
-    "http://127.0.0.1:5500",
-    "http://127.0.0.1:5501"
-]);
+const aiUserLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 20,
 
-app.use(cors({
-    origin: (origin, callback) => {
-        if (!origin || allowedOrigins.has(origin)) {
-            return callback(null, true);
-        }
+    // Identify users by authenticated account
+    keyGenerator: (req) => `user:${req.user.userId}`,
 
-        return callback(
-            new Error("Origin not allowed by CORS.")
-        );
-    },
-    credentials: true
-}));
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
 
-app.use(express.json({ limit: "1mb" }));
-
-// ============================================
-// CSRF PROTECTION - ORIGIN VALIDATION
-// ============================================
-
-app.use((req, res, next) => {
-    const safeMethods = ["GET", "HEAD", "OPTIONS"];
-
-    if (safeMethods.includes(req.method)) {
-        return next();
+    message: {
+        success: false,
+        message: "Too many AI requests. Please try again in a minute."
     }
-
-    const origin = req.get("Origin");
-
-    if (!origin) {
-        return next();
-    }
-
-    if (!allowedOrigins.has(origin)) {
-        return res.status(403).json({
-            success: false,
-            error: "Request blocked: invalid origin."
-        });
-    }
-
-    next();
 });
 
+
 // ============================================
-// USER REGISTRATION API
+// USER REGISTRATION
 // ============================================
 
 app.post(
@@ -381,7 +497,6 @@ app.post(
             }
 
             const passwordHash = await hashPassword(password);
-
             const userId = crypto.randomUUID();
             const createdAt = new Date().toISOString();
 
@@ -434,7 +549,7 @@ app.post(
 );
 
 // ============================================
-// USER LOGIN API
+// USER LOGIN
 // ============================================
 
 app.post(
@@ -564,7 +679,7 @@ app.post(
 );
 
 // ============================================
-// GET CURRENT AUTHENTICATED USER
+// GET CURRENT USER
 // ============================================
 
 app.get(
@@ -579,7 +694,7 @@ app.get(
 );
 
 // ============================================
-// USER LOGOUT API
+// USER LOGOUT
 // ============================================
 
 app.post(
@@ -628,12 +743,41 @@ app.post(
         }
     }
 );
+// ============================================
+// GEMINI CHAT HISTORY VALIDATION
+// ============================================
+
+function validateChatHistory(history) {
+    if (!Array.isArray(history)) {
+        return null;
+    }
+
+    const recentHistory = validatedHistory;
+    let totalCharacters = 0;
+
+    for (const item of recentHistory) {
+        if (
+            !item ||
+            !["user", "model"].includes(item.role) ||
+            typeof item.content !== "string" ||
+            item.content.length > 20000
+        ) {
+            return null;
+        }
+
+        totalCharacters += item.content.length;
+
+        if (totalCharacters > 100000) {
+            return null;
+        }
+    }
+
+    return recentHistory;
+}
 
 // ============================================
-// CHAT HISTORY API
+// GET ALL CHATS
 // ============================================
-
-// GET ALL CHATS FOR LOGGED-IN USER
 
 app.get(
     "/api/chats",
@@ -671,7 +815,7 @@ app.get(
 );
 
 // ============================================
-// DELETE CHAT
+// DELETE CHAT AND ITS SUPABASE PDF FILES
 // ============================================
 
 app.delete(
@@ -679,11 +823,12 @@ app.delete(
     requireAuth,
     async (req, res) => {
         let client;
+        let storagePaths = [];
 
         try {
-            const { chatId } = req.params;
+            const chatId = req.params.chatId.trim();
 
-            if (!chatId || !chatId.trim()) {
+            if (!chatId) {
                 return res.status(400).json({
                     success: false,
                     error: "Valid chat ID is required."
@@ -706,6 +851,10 @@ app.delete(
                 [chatId, req.user.userId]
             );
 
+            storagePaths = documentsResult.rows
+                .map(row => row.file_path)
+                .filter(Boolean);
+
             const deleteResult = await client.query(
                 `
                 DELETE FROM public.chats
@@ -716,7 +865,7 @@ app.delete(
                 [chatId, req.user.userId]
             );
 
-            if (deleteResult.rows.length === 0) {
+            if (deleteResult.rowCount === 0) {
                 await client.query("ROLLBACK");
 
                 return res.status(404).json({
@@ -727,29 +876,16 @@ app.delete(
 
             await client.query("COMMIT");
 
-            for (const document of documentsResult.rows) {
-                const pdfPath = path.resolve(document.file_path);
-
-                const relativePath = path.relative(
-                    path.resolve(PDF_STORAGE_DIR),
-                    pdfPath
-                );
-
-                if (
-                    relativePath &&
-                    !relativePath.startsWith("..") &&
-                    !path.isAbsolute(relativePath)
-                ) {
-                    try {
-                        await fs.promises.unlink(pdfPath);
-                    } catch (error) {
-                        if (error.code !== "ENOENT") {
-                            console.error(
-                                "PDF deletion error:",
-                                error
-                            );
-                        }
-                    }
+            // PostgreSQL deletion is complete.
+            // Remove PDF objects from Supabase Storage afterwards.
+            if (storagePaths.length > 0) {
+                try {
+                    await removePDFsFromStorage(storagePaths);
+                } catch (storageError) {
+                    console.error(
+                        "Chat deleted, but PDF Storage cleanup failed:",
+                        storageError
+                    );
                 }
             }
 
@@ -763,10 +899,7 @@ app.delete(
                 try {
                     await client.query("ROLLBACK");
                 } catch (rollbackError) {
-                    console.error(
-                        "Rollback error:",
-                        rollbackError
-                    );
+                    console.error("Rollback error:", rollbackError);
                 }
             }
 
@@ -789,58 +922,71 @@ app.delete(
 // CREATE NEW CHAT
 // ============================================
 
-app.post(
-    "/api/chats",
-    requireAuth,
-    async (req, res) => {
-        try {
-            const chatId = crypto.randomUUID();
-            const title = "New Chat";
-            const now = new Date().toISOString();
 
-            await pool.query(
-                `
-                INSERT INTO public.chats (
-                    chat_id,
-                    title,
-                    created_at,
-                    updated_at,
-                    user_id
-                )
-                VALUES ($1, $2, $3, $4, $5)
-                `,
-                [
-                    chatId,
-                    title,
-                    now,
-                    now,
-                    req.user.userId
-                ]
-            );
+app.post("/api/chats", requireAuth, aiUserLimiter, async (req, res) => {
+    try {
+        const { chatId, title } = req.body;
 
-            res.status(201).json({
-                success: true,
-                chat: {
-                    chat_id: chatId,
-                    title,
-                    created_at: now,
-                    updated_at: now
-                }
-            });
-
-        } catch (error) {
-            console.error("Create chat error:", error);
-
-            res.status(500).json({
+        if (
+            typeof chatId !== "string" ||
+            !/^[a-zA-Z0-9_-]{10,100}$/.test(chatId)
+        ) {
+            return res.status(400).json({
                 success: false,
-                error: "Failed to create chat."
+                error: "Invalid chat ID."
             });
         }
+
+        const chatTitle =
+            typeof title === "string" && title.trim()
+                ? title.trim().slice(0, 200)
+                : "New Chat";
+
+        const now = new Date().toISOString();
+
+        await pool.query(
+            `
+            INSERT INTO public.chats (
+                chat_id,
+                title,
+                created_at,
+                updated_at,
+                user_id
+            )
+            VALUES ($1, $2, $3, $4, $5)
+            `,
+            [
+                chatId,
+                chatTitle,
+                now,
+                now,
+                req.user.userId
+            ]
+        );
+
+        return res.status(201).json({
+            success: true,
+            chat: {
+                chat_id: chatId,
+                title: chatTitle,
+                created_at: now,
+                updated_at: now
+            }
+        });
+
+    } catch (error) {
+        console.error("Create chat error:", error);
+
+        return res.status(500).json({
+            success: false,
+            error: "Failed to create chat."
+        });
     }
-);
+});
+
 
 // ============================================
-// GET MESSAGES FOR ONE CHAT
+// GET CHAT MESSAGES
 // ============================================
 
 app.get(
@@ -848,7 +994,7 @@ app.get(
     requireAuth,
     async (req, res) => {
         try {
-            const { chatId } = req.params;
+            const chatId = req.params.chatId.trim();
 
             const chat = await pool.query(
                 `
@@ -860,7 +1006,7 @@ app.get(
                 [chatId, req.user.userId]
             );
 
-            if (chat.rows.length === 0) {
+            if (chat.rowCount === 0) {
                 return res.status(404).json({
                     success: false,
                     error: "Chat not found."
@@ -887,7 +1033,10 @@ app.get(
 
                 if (message.attachment) {
                     try {
-                        attachment = JSON.parse(message.attachment);
+                        attachment =
+                            typeof message.attachment === "string"
+                                ? JSON.parse(message.attachment)
+                                : message.attachment;
                     } catch {
                         attachment = null;
                     }
@@ -923,6 +1072,8 @@ app.post(
     "/api/chats/:chatId/messages",
     requireAuth,
     async (req, res) => {
+        let client;
+
         try {
             const chatId = req.params.chatId.trim();
 
@@ -990,140 +1141,136 @@ app.post(
                     ? createdAt
                     : now;
 
-            const client = await pool.connect();
+            client = await pool.connect();
 
-            try {
-                await client.query("BEGIN");
+            await client.query("BEGIN");
 
-                const chatResult = await client.query(
-                    `
-                    SELECT title
-                    FROM public.chats
-                    WHERE chat_id = $1
-                      AND user_id = $2
-                    FOR UPDATE
-                    `,
-                    [chatId, req.user.userId]
-                );
+            const chatResult = await client.query(
+                `
+                SELECT title
+                FROM public.chats
+                WHERE chat_id = $1
+                  AND user_id = $2
+                FOR UPDATE
+                `,
+                [chatId, req.user.userId]
+            );
 
-                if (chatResult.rows.length === 0) {
-                    await client.query("ROLLBACK");
-
-                    return res.status(404).json({
-                        success: false,
-                        error: "Chat not found."
-                    });
-                }
-
-                const chat = chatResult.rows[0];
-
-                const insertResult = await client.query(
-                    `
-                    INSERT INTO public.messages (
-                        message_id,
-                        chat_id,
-                        role,
-                        content,
-                        attachment,
-                        created_at
-                    )
-                    VALUES ($1, $2, $3, $4, $5, $6)
-                    ON CONFLICT (message_id) DO NOTHING
-                    RETURNING message_id
-                    `,
-                    [
-                        messageId.trim(),
-                        chatId,
-                        role,
-                        content,
-                        attachmentJSON,
-                        messageTimestamp
-                    ]
-                );
-
-                const inserted = insertResult.rows.length > 0;
-
-                if (inserted) {
-                    let newTitle = null;
-
-                    if (
-                        role === "user" &&
-                        chat.title === "New Chat"
-                    ) {
-                        const trimmed = content.trim();
-
-                        if (trimmed) {
-                            newTitle = trimmed.length > 35
-                                ? trimmed.substring(0, 35) + "..."
-                                : trimmed;
-                        } else if (
-                            attachment &&
-                            typeof attachment.fileName === "string" &&
-                            attachment.fileName.trim()
-                        ) {
-                            const name = attachment.fileName.trim();
-
-                            newTitle = name.length > 35
-                                ? name.substring(0, 35) + "..."
-                                : name;
-                        }
-                    }
-
-                    if (newTitle) {
-                        await client.query(
-                            `
-                            UPDATE public.chats
-                            SET title = $1, updated_at = $2
-                            WHERE chat_id = $3
-                              AND user_id = $4
-                            `,
-                            [
-                                newTitle,
-                                now,
-                                chatId,
-                                req.user.userId
-                            ]
-                        );
-                    } else {
-                        await client.query(
-                            `
-                            UPDATE public.chats
-                            SET updated_at = $1
-                            WHERE chat_id = $2
-                              AND user_id = $3
-                            `,
-                            [
-                                now,
-                                chatId,
-                                req.user.userId
-                            ]
-                        );
-                    }
-                }
-
-                await client.query("COMMIT");
-
-                res.status(201).json({
-                    success: true,
-                    messageId: messageId.trim(),
-                    inserted
-                });
-
-            } catch (error) {
+            if (chatResult.rowCount === 0) {
                 await client.query("ROLLBACK");
-                throw error;
 
-            } finally {
-                client.release();
+                return res.status(404).json({
+                    success: false,
+                    error: "Chat not found."
+                });
             }
 
+            const chat = chatResult.rows[0];
+
+            const insertResult = await client.query(
+                `
+                INSERT INTO public.messages (
+                    message_id,
+                    chat_id,
+                    role,
+                    content,
+                    attachment,
+                    created_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6)
+                ON CONFLICT (message_id) DO NOTHING
+                RETURNING message_id
+                `,
+                [
+                    messageId.trim(),
+                    chatId,
+                    role,
+                    content,
+                    attachmentJSON,
+                    messageTimestamp
+                ]
+            );
+
+            const inserted = insertResult.rowCount > 0;
+
+            if (inserted) {
+                let newTitle = null;
+
+                if (
+                    role === "user" &&
+                    chat.title === "New Chat"
+                ) {
+                    const trimmed = content.trim();
+
+                    if (trimmed) {
+                        newTitle = trimmed.length > 35
+                            ? trimmed.substring(0, 35) + "..."
+                            : trimmed;
+                    } else if (
+                        attachment &&
+                        typeof attachment.fileName === "string" &&
+                        attachment.fileName.trim()
+                    ) {
+                        const name = attachment.fileName.trim();
+
+                        newTitle = name.length > 35
+                            ? name.substring(0, 35) + "..."
+                            : name;
+                    }
+                }
+
+                if (newTitle) {
+                    await client.query(
+                        `
+                        UPDATE public.chats
+                        SET title = $1, updated_at = $2
+                        WHERE chat_id = $3
+                          AND user_id = $4
+                        `,
+                        [
+                            newTitle,
+                            now,
+                            chatId,
+                            req.user.userId
+                        ]
+                    );
+                } else {
+                    await client.query(
+                        `
+                        UPDATE public.chats
+                        SET updated_at = $1
+                        WHERE chat_id = $2
+                          AND user_id = $3
+                        `,
+                        [now, chatId, req.user.userId]
+                    );
+                }
+            }
+
+            await client.query("COMMIT");
+
+            res.status(201).json({
+                success: true,
+                messageId: messageId.trim(),
+                inserted
+            });
+
         } catch (error) {
+            if (client) {
+                await client.query("ROLLBACK").catch(() => {});
+            }
+
             console.error("Failed to save message:", error);
 
             res.status(500).json({
                 success: false,
                 error: "Failed to save message."
             });
+
+        } finally {
+            if (client) {
+                client.release();
+            }
         }
     }
 );
@@ -1182,7 +1329,7 @@ app.put(
                 [chatId, req.user.userId]
             );
 
-            if (chatResult.rows.length === 0) {
+            if (chatResult.rowCount === 0) {
                 await client.query("ROLLBACK");
 
                 return res.status(404).json({
@@ -1313,14 +1460,7 @@ app.put(
 
         } catch (error) {
             if (client) {
-                try {
-                    await client.query("ROLLBACK");
-                } catch (rollbackError) {
-                    console.error(
-                        "Rollback error:",
-                        rollbackError
-                    );
-                }
+                await client.query("ROLLBACK").catch(() => {});
             }
 
             console.error("Failed to edit message:", error);
@@ -1340,7 +1480,6 @@ app.put(
 
 // ============================================
 // DELETE MESSAGES AFTER A GIVEN MESSAGE
-// USED FOR REGENERATION
 // ============================================
 
 app.delete(
@@ -1666,21 +1805,6 @@ app.post(
 );
 
 // ============================================
-// GEMINI API CONFIGURATION
-// ============================================
-
-if (!process.env.GEMINI_API_KEY) {
-    console.error("ERROR: GEMINI_API_KEY is missing in .env");
-    process.exit(1);
-}
-
-const ai = new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY
-});
-
-const MODEL_NAME = "gemini-3.5-flash-lite";
-
-// ============================================
 // SYSTEM INSTRUCTIONS
 // ============================================
 
@@ -1728,20 +1852,28 @@ async function extractPDFText(buffer) {
         useSystemFonts: true
     }).promise;
 
+    // Prevent excessive PDF processing
+    if (pdf.numPages > MAX_PDF_PAGES) {
+        await pdf.destroy();
+
+        throw new Error(
+            `PDF exceeds the maximum limit of ${MAX_PDF_PAGES} pages.`
+        );
+    }
+    try{
     let extractedText = "";
     let totalCharacters = 0;
 
     const pageDetails = [];
     const pages = [];
 
-    // First, try normal PDF text extraction.
+    // Native PDF text extraction.
     for (
         let pageNumber = 1;
         pageNumber <= pdf.numPages;
         pageNumber++
     ) {
         const page = await pdf.getPage(pageNumber);
-
         const content = await page.getTextContent();
 
         const pageText = content.items
@@ -1766,6 +1898,7 @@ async function extractPDFText(buffer) {
     let worker = null;
 
     try {
+        // OCR for scanned/image-based PDFs.
         if (nativeCharacters < 100) {
             console.log(
                 "Native text is insufficient. Starting OCR..."
@@ -1807,13 +1940,16 @@ async function extractPDFText(buffer) {
                 );
             }
         }
+
     } finally {
         if (worker) {
-            await worker.terminate();
+            await worker.terminate().catch(error => {
+                console.error("OCR worker cleanup failed:", error.message);
+            });
         }
     }
 
-    // Combine extracted text from all pages.
+    // Combine extracted text.
     for (const pageData of pages) {
         const pageText = pageData.text;
 
@@ -1846,16 +1982,25 @@ async function extractPDFText(buffer) {
     });
 
     return {
-        text: extractedText.trim(),
-        pageCount: pdf.numPages,
-        totalCharacters,
-        pageDetails,
-        hasReadableText: totalCharacters > 0
-    };
+    text: extractedText.trim(),
+    pageCount: pdf.numPages,
+    totalCharacters,
+    pageDetails,
+    hasReadableText: totalCharacters > 0
+};
+
+} finally {
+    if (typeof pdf.destroy === "function") {
+        await pdf.destroy().catch(error => {
+            console.error("PDF cleanup failed:", error.message);
+        });
+    }
+}
 }
 
+
 // ============================================
-// PDF UPLOAD API
+// PDF UPLOAD API - SUPABASE STORAGE
 // ============================================
 
 app.post(
@@ -1876,8 +2021,8 @@ app.post(
     },
 
     async (req, res) => {
-        let pdfPath = null;
-        let fileWriteAttempted = false;
+        let storagePath = null;
+        let uploadedToStorage = false;
 
         try {
             const chatId = req.body.chatId;
@@ -1892,6 +2037,8 @@ app.post(
                 });
             }
 
+            const normalizedChatId = chatId.trim();
+
             const chatResult = await pool.query(
                 `
                 SELECT chat_id
@@ -1899,7 +2046,7 @@ app.post(
                 WHERE chat_id = $1
                   AND user_id = $2
                 `,
-                [chatId.trim(), req.user.userId]
+                [normalizedChatId, req.user.userId]
             );
 
             if (chatResult.rowCount === 0) {
@@ -1916,6 +2063,7 @@ app.post(
                 });
             }
 
+            // Verify actual PDF file signature.
             const signature = req.file.buffer
                 .subarray(0, 5)
                 .toString("ascii");
@@ -1927,6 +2075,7 @@ app.post(
                 });
             }
 
+            // Extract text before uploading.
             const result = await extractPDFText(req.file.buffer);
 
             if (result.totalCharacters < 100) {
@@ -1942,44 +2091,64 @@ app.post(
             const documentId = crypto.randomUUID();
             const createdAt = new Date().toISOString();
 
-            pdfPath = path.join(
-                PDF_STORAGE_DIR,
-                `${documentId}.pdf`
-            );
+            // Supabase object path:
+            // user_id/chat_id/document_id.pdf
+            storagePath =
+                `${req.user.userId}/${normalizedChatId}/${documentId}.pdf`;
 
-            fileWriteAttempted = true;
-
-            await fs.promises.writeFile(
-                pdfPath,
+            // Upload PDF to private Supabase bucket.
+            await uploadPDFToStorage(
+                storagePath,
                 req.file.buffer
             );
 
-            await pool.query(
-                `
-                INSERT INTO public.documents (
-                    document_id,
-                    chat_id,
-                    file_name,
-                    file_path,
-                    extracted_text,
-                    page_count,
-                    created_at
-                )
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
-                `,
-                [
-                    documentId,
-                    chatId.trim(),
-                    req.file.originalname,
-                    pdfPath,
-                    result.text,
-                    result.pageCount,
-                    createdAt
-                ]
-            );
+            uploadedToStorage = true;
+
+            // Save PDF metadata and extracted text in PostgreSQL.
+            try {
+                await pool.query(
+                    `
+                    INSERT INTO public.documents (
+                        document_id,
+                        chat_id,
+                        file_name,
+                        file_path,
+                        extracted_text,
+                        page_count,
+                        created_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    `,
+                    [
+                        documentId,
+                        normalizedChatId,
+                        req.file.originalname,
+                        storagePath,
+                        result.text,
+                        result.pageCount,
+                        createdAt
+                    ]
+                );
+
+            } catch (dbError) {
+                // Database insertion failed.
+                // Remove the uploaded object to avoid an orphan file.
+                try {
+                    await removePDFsFromStorage([storagePath]);
+                    uploadedToStorage = false;
+                } catch (cleanupError) {
+                    console.error(
+                        "PDF Storage cleanup error:",
+                        cleanupError
+                    );
+                }
+
+                throw dbError;
+            }
 
             console.log("PDF uploaded:", {
-                chatId,
+                documentId,
+                chatId: normalizedChatId,
                 userId: req.user.userId,
                 fileName: req.file.originalname,
                 pages: result.pageCount,
@@ -1996,31 +2165,31 @@ app.post(
             });
 
         } catch (error) {
-            if (fileWriteAttempted && pdfPath) {
+            console.error("PDF upload error:", error);
+
+            // Best-effort cleanup if upload succeeded but a later
+            // operation failed unexpectedly.
+            if (uploadedToStorage && storagePath) {
                 try {
-                    await fs.promises.unlink(pdfPath);
+                    await removePDFsFromStorage([storagePath]);
                 } catch (cleanupError) {
-                    if (cleanupError.code !== "ENOENT") {
-                        console.error(
-                            "PDF cleanup error:",
-                            cleanupError
-                        );
-                    }
+                    console.error(
+                        "PDF Storage cleanup error:",
+                        cleanupError
+                    );
                 }
             }
 
-            console.error("PDF upload error:", error);
-
             res.status(500).json({
                 success: false,
-                error: "Unable to read this PDF."
+                error: "Unable to read or upload this PDF."
             });
         }
     }
 );
 
 // ============================================
-// PDF PREVIEW API
+// PDF PREVIEW API - PRIVATE SIGNED URL
 // ============================================
 
 app.get(
@@ -2041,6 +2210,7 @@ app.get(
                 });
             }
 
+            // Ensure the document belongs to the authenticated user.
             const result = await pool.query(
                 `
                 SELECT documents.file_path
@@ -2055,47 +2225,32 @@ app.get(
 
             const document = result.rows[0];
 
-            if (!document) {
+            if (!document || !document.file_path) {
                 return res.status(404).json({
                     success: false,
                     error: "PDF document not found."
                 });
             }
 
-            const pdfPath = path.resolve(document.file_path);
-            const uploadsRoot = path.resolve(PDF_STORAGE_DIR);
+            // Generate a temporary URL for the private object.
+            const { data, error } = await supabase.storage
+                .from(SUPABASE_STORAGE_BUCKET)
+                .createSignedUrl(document.file_path, 300);
 
-            const relativePath = path.relative(
-                uploadsRoot,
-                pdfPath
-            );
+            if (error || !data?.signedUrl) {
+                console.error(
+                    "Supabase signed URL error:",
+                    error
+                );
 
-            if (
-                !relativePath ||
-                relativePath.startsWith("..") ||
-                path.isAbsolute(relativePath)
-            ) {
-                return res.status(403).json({
-                    success: false,
-                    error: "Invalid PDF storage path."
-                });
-            }
-
-            if (!fs.existsSync(pdfPath)) {
-                return res.status(404).json({
-                    success: false,
-                    error: "PDF file not found."
-                });
+                throw error || new Error(
+                    "Unable to create PDF preview URL."
+                );
             }
 
             res.setHeader(
-                "Content-Type",
-                "application/pdf"
-            );
-
-            res.setHeader(
-                "Content-Disposition",
-                'inline; filename="document.pdf"'
+                "Cache-Control",
+                "private, no-store"
             );
 
             res.setHeader(
@@ -2103,29 +2258,17 @@ app.get(
                 "nosniff"
             );
 
-            res.sendFile(pdfPath, error => {
-                if (error) {
-                    console.error(
-                        "PDF preview send error:",
-                        error
-                    );
-
-                    if (!res.headersSent) {
-                        res.status(500).json({
-                            success: false,
-                            error: "Unable to preview PDF."
-                        });
-                    }
-                }
-            });
+            return res.redirect(302, data.signedUrl);
 
         } catch (error) {
             console.error("PDF preview error:", error);
 
-            res.status(500).json({
-                success: false,
-                error: "Unable to preview PDF."
-            });
+            if (!res.headersSent) {
+                res.status(500).json({
+                    success: false,
+                    error: "Unable to preview PDF."
+                });
+            }
         }
     }
 );
@@ -2141,8 +2284,9 @@ app.get("/", (req, res) => {
     });
 });
 
+
 // ============================================
-// GEMINI CHAT API WITH MEMORY
+// GEMINI CHAT API
 // ============================================
 
 app.post(
@@ -2166,7 +2310,8 @@ app.post(
                 });
             }
 
-            // Verify chat ownership in PostgreSQL.
+            const normalizedChatId = chatId.trim();
+
             const chatResult = await pool.query(
                 `
                 SELECT chat_id
@@ -2174,7 +2319,7 @@ app.post(
                 WHERE chat_id = $1
                   AND user_id = $2
                 `,
-                [chatId.trim(), req.user.userId]
+                [normalizedChatId, req.user.userId]
             );
 
             if (chatResult.rowCount === 0) {
@@ -2238,9 +2383,8 @@ app.post(
 
             const finalConversation = conversation.slice(-20);
 
-            // Retrieve PDF from PostgreSQL.
             const uploadedDocument = await getUploadedDocument(
-                chatId.trim(),
+                normalizedChatId,
                 req.user.userId
             );
 
@@ -2257,13 +2401,14 @@ app.post(
 
             console.log("New StudyMate AI request:", {
                 userId: req.user.userId,
-                chatId,
+                chatId: normalizedChatId,
                 historyMessages: finalConversation.length
             });
 
             const response = await ai.models.generateContent({
                 model: MODEL_NAME,
                 contents: finalConversation,
+                maxOutputTokens: 2048,
                 config: {
                     systemInstruction
                 }
@@ -2272,9 +2417,7 @@ app.post(
             const reply = response.text;
 
             if (!reply) {
-                throw new Error(
-                    "Gemini returned an empty response."
-                );
+                throw new Error("Gemini returned an empty response.");
             }
 
             res.json({
@@ -2297,10 +2440,7 @@ app.post(
 // STREAMING CHAT API
 // ============================================
 
-app.post(
-    "/api/chat/stream",
-    requireAuth,
-    async (req, res) => {
+app.post("/api/chat/stream", requireAuth, aiUserLimiter, async (req, res) => {
         try {
             const {
                 message,
@@ -2318,7 +2458,8 @@ app.post(
                 });
             }
 
-            // Verify chat ownership in PostgreSQL.
+            const normalizedChatId = chatId.trim();
+
             const chatResult = await pool.query(
                 `
                 SELECT chat_id
@@ -2326,7 +2467,7 @@ app.post(
                 WHERE chat_id = $1
                   AND user_id = $2
                 `,
-                [chatId.trim(), req.user.userId]
+                [normalizedChatId, req.user.userId]
             );
 
             if (chatResult.rowCount === 0) {
@@ -2388,9 +2529,8 @@ app.post(
                 });
             }
 
-            // Retrieve PDF from PostgreSQL.
             const uploadedDocument = await getUploadedDocument(
-                chatId.trim(),
+                normalizedChatId,
                 req.user.userId
             );
 
@@ -2409,7 +2549,6 @@ ${uploadedDocument.text}
 `
                 : "";
 
-            // Set up Server-Sent Events.
             res.setHeader(
                 "Content-Type",
                 "text/event-stream; charset=utf-8"
@@ -2429,7 +2568,7 @@ ${uploadedDocument.text}
 
             console.log("New streaming request:", {
                 userId: req.user.userId,
-                chatId,
+                chatId: normalizedChatId,
                 historyMessages: contents.length
             });
 
@@ -2487,10 +2626,25 @@ ${uploadedDocument.text}
 );
 
 // ============================================
-// START SERVER
+// GLOBAL ERROR HANDLER
 // ============================================
 
-const PORT = process.env.PORT || 5000;
+app.use((error, req, res, next) => {
+    console.error("Unhandled server error:", error);
+
+    if (res.headersSent) {
+        return next(error);
+    }
+
+    res.status(500).json({
+        success: false,
+        error: "An unexpected server error occurred."
+    });
+});
+
+// ============================================
+// START SERVER
+// ============================================
 
 app.listen(PORT, () => {
     console.log("");
@@ -2500,6 +2654,7 @@ app.listen(PORT, () => {
     console.log(` Server: http://localhost:${PORT}`);
     console.log(` Model: ${MODEL_NAME}`);
     console.log(" Database: PostgreSQL");
+    console.log(" PDF Storage: Supabase Private Storage");
     console.log(" Status: Ready");
     console.log("================================");
     console.log("");
