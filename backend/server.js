@@ -722,7 +722,7 @@ app.post(
             res.cookie("studymate_session", sessionToken, {
                 httpOnly: true,
                 secure: process.env.NODE_ENV === "production",
-                sameSite: "lax",
+                sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
                 path: "/",
                 expires: expiresAt
             });
@@ -794,7 +794,7 @@ app.post(
             res.clearCookie("studymate_session", {
                 httpOnly: true,
                 secure: process.env.NODE_ENV === "production",
-                sameSite: "lax",
+                sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
                 path: "/"
             });
 
