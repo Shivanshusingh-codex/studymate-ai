@@ -276,15 +276,7 @@ function getSessionToken(req) {
 async function requireAuth(req, res, next) {
     try {
         const sessionToken = getSessionToken(req);
-console.log("[AUTH DEBUG]", {
-    cookieHeaderPresent: Boolean(req.headers.cookie),
-    sessionCookiePresent: Boolean(
-        req.headers.cookie?.includes("studymate_session=")
-    ),
-    tokenPresent: Boolean(sessionToken),
-    tokenLength: sessionToken?.length ?? 0,
-    tokenFormatValid: /^[a-f0-9]{64}$/i.test(sessionToken || "")
-});
+
         if (
             !sessionToken ||
             !/^[a-f0-9]{64}$/i.test(sessionToken)
