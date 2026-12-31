@@ -1,187 +1,169 @@
-StudyMate AI
+# StudyMate AI
 
-An AI-powered study assistant designed to make learning easier, smarter, and more productive.
+An AI-powered study assistant that helps students learn, understand concepts, and interact with their study materials using Google's Gemini AI.
 
-StudyMate AI helps students understand concepts, ask questions, and interact with their study materials using Google's Gemini AI.
+## Features
 
-Features
+- AI-powered chat with streaming responses.
+- User authentication and session management.
+- Persistent chat history.
+- Create, switch, search, and delete conversations.
+- Edit and regenerate messages.
+- Stop response generation.
+- PDF upload and document preview.
+- PDF text extraction.
+- OCR support for scanned PDFs.
+- Document-based question answering.
+- Cloud-based database and document storage.
+- Responsive user interface.
 
-AI Chat: Ask questions and receive AI-generated responses.
+## Technology Stack
 
-Streaming Responses: View responses as they are generated.
+### Frontend
+- HTML5
+- CSS3
+- Vanilla JavaScript
 
-Chat History: Create, switch between, and delete conversations.
+### Backend
+- Node.js
+- Express.js
+- Google Gemini API
+- Multer
+- PDF.js
+- Tesseract.js
+- CORS
 
-Message Actions: Copy, edit, and regenerate messages.
+### Database and Storage
+- Supabase PostgreSQL
+- Supabase Storage
 
-Stop Generation: Stop an AI response while it is being generated.
+## Project Structure
 
-PDF Upload: Upload PDF study materials.
-
-PDF Text Extraction: Extract text from normal PDFs.
-
-OCR Support: Extract text from scanned PDFs using Tesseract.js.
-
-Document-Based Questions: Ask questions about uploaded PDF documents.
-
-Responsive Interface: Use the application on different screen sizes.
-
-Technologies Used
-
-Frontend
-
-HTML5
-
-CSS3
-
-JavaScript
-
-Backend
-
-Node.js
-
-Express.js
-
-Google Gemini API
-
-Multer
-
-PDF.js
-
-Tesseract.js
-
-@napi-rs/canvas
-
-dotenv
-
-CORS
-
-Project Structure
-
+```text
 studymate-ai/
 │
 ├── backend/
 │   ├── server.js
 │   ├── package.json
 │   ├── package-lock.json
-│   └── .env              (Create locally)
+│   └── database/
 │
 ├── studymate-ai-vanilla/
 │   ├── index.html
-│   ├── assets/
 │   ├── css/
-│   │   └── style.css
 │   └── js/
-│       ├── app.js
-│       ├── chat.js
-│       ├── storage.js
-│       └── ui.js
 │
-├── app/                  (Next.js experiment)
-├── package.json
-├── package-lock.json
-├── README.md
-└── .gitignore
+├── supabase/
+│
+├── backups/
+├── .gitignore
+└── README.md
+```
 
-Installation and Setup
+## Local Development Setup
 
-1. Clone the repository
+### 1. Clone the repository
 
+```bash
 git clone https://github.com/Shivanshusingh-codex/studymate-ai.git
-
-2. Open the project
-
 cd studymate-ai
+```
 
-3. Install backend dependencies
+### 2. Install backend dependencies
 
+```bash
 cd backend
 npm install
+```
 
-4. Configure environment variables
+### 3. Configure environment variables
 
-Create a .env file inside the backend folder.
+Create a `.env` file inside the `backend` directory.
 
-Add your Gemini API key:
+Configure the required variables:
+
+```env
+
+NODE_ENV=development
+PORT=5000
 
 GEMINI_API_KEY=your_gemini_api_key
 
-Never upload your actual API key to GitHub.
+DATABASE_URL=your_supabase_postgresql_connection_string
 
-5. Start the backend
+SUPABASE_URL=your_supabase_project_url
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+SUPABASE_STORAGE_BUCKET=your_storage_bucket_name
 
-From the backend directory, run:
+FRONTEND_ORIGINS=http://localhost:8080,http://localhost:5500,http://localhost:5501,http://127.0.0.1:8080,http://127.0.0.1:5500,http://127.0.0.1:5501
 
+
+### 4. Start the backend
+
+From the `backend` directory:
+
+```bash
 npm run dev
+```
 
-The backend runs at:
+The backend runs locally on:
 
+```text
 http://localhost:5000
+```
 
-6. Start the frontend
+### 5. Start the frontend
 
-Open the studymate-ai-vanilla folder in VS Code.
+Open `studymate-ai-vanilla/index.html` using VS Code Live Server.
 
-Open index.html.
+The frontend will usually run on:
 
-Use the VS Code Live Server extension.
+```text
+http://127.0.0.1:5500
+```
 
-The frontend will usually run at http://127.0.0.1:5500.
+Keep the backend running while using the application.
 
-Keep the backend terminal running while using the application.
+## AI Integration
 
-PDF Processing
+StudyMate AI uses Google's Gemini API through the Express backend.
 
-StudyMate AI supports PDF uploads and document-based questions.
+The backend processes user messages, manages conversation context, and streams AI-generated responses to the frontend.
 
-It uses:
+## PDF Processing
 
-PDF.js: Extracts selectable text from PDF documents.
+The application supports PDF uploads and document-based questions.
 
-Tesseract.js: Performs OCR on scanned PDF pages.
+- PDF.js extracts selectable text.
+- Tesseract.js provides OCR for scanned documents.
+- Supabase Storage stores uploaded documents.
 
-Canvas: Renders PDF pages for OCR processing.
+## Deployment
 
-AI Integration
+The application is designed for separate frontend and backend deployment.
 
-StudyMate AI uses Google's Gemini API.
+- Frontend: Static hosting.
+- Backend: Node.js hosting.
+- Database: Supabase PostgreSQL.
+- File storage: Supabase Storage.
+- AI: Google Gemini API.
 
-The Express backend sends user questions and conversation context to Gemini and streams generated responses to the frontend.
+Production environment variables and allowed frontend origins must be configured on the backend hosting platform.
 
-Security
+## Security
 
-Store API keys in the local .env file.
+- Keep API keys and database credentials in environment variables.
+- Never expose the Supabase service role key in frontend code.
+- Never commit `.env` files.
+- Configure production CORS with the exact frontend origin.
+- Use HTTPS in production.
 
-Never commit .env files or expose API keys publicly.
+## Project Status
 
-Keep environment files excluded through .gitignore.
+Under active development. Core chat, authentication, PDF processing, database persistence, and cloud storage functionality are being prepared for production deployment.
 
-Current Project Status
-
-Under Development
-
-The application currently supports AI chat, streaming responses, conversation history, PDF uploads, document-based questions, and OCR for scanned PDFs.
-
-Future Improvements
-
-User authentication
-
-Persistent cloud-based chat history
-
-Improved PDF attachment interface
-
-Multiple document support
-
-Study notes and summaries
-
-Quiz generation
-
-Deployment and mobile-friendly improvements
-
-Author
+## Author
 
 Shivanshu Singh
 
-GitHub: Shivanshusingh-codex
-
-If you find this project interesting, consider giving the repository a star!
+GitHub: [Shivanshusingh-codex](https://github.com/Shivanshusingh-codex)
