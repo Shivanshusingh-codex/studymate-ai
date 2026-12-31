@@ -5,7 +5,7 @@ console.log("StudyMate AI is starting...");
 // CONFIGURATION
 // =========================================
 
-const BACKEND_URL = "http://127.0.0.1:5000";
+const BACKEND_URL = window.STUDYMATE_CONFIG.backendUrl;
 const API_URL = `${BACKEND_URL}/api/chat/stream`;
 const PDF_UPLOAD_URL = `${BACKEND_URL}/api/upload/pdf`;
 const CHAT_API_URL = `${BACKEND_URL}/api/chats`;

@@ -510,7 +510,7 @@ UI.openPdfPreview = function (documentId) {
     viewer.className = "pdf-preview-frame";
     viewer.title = "PDF document preview";
     viewer.src =
-    `http://127.0.0.1:5000/api/pdf/${encodeURIComponent(documentId)}`;
+    `${window.STUDYMATE_CONFIG.backendUrl}/api/pdf/${encodeURIComponent(documentId)}`;
 
     // Close preview.
     function closePreview() {

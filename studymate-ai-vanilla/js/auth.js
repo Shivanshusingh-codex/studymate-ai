@@ -3,7 +3,7 @@
 // STUDYMATE AI - AUTHENTICATION
 // ============================================
 
-const AUTH_BASE_URL = "http://127.0.0.1:5000/api/auth";
+const AUTH_BASE_URL = `${window.STUDYMATE_CONFIG.backendUrl}/api/auth`;
 
 // DOM ELEMENTS
 const authScreen = document.getElementById("authScreen");
