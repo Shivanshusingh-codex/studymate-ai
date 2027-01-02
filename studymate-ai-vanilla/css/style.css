@@ -8,6 +8,7 @@
     margin: 0;
     padding: 0;
     box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
 }
 
 :root {
@@ -39,15 +40,15 @@
 
 html {
     scroll-behavior: smooth;
-    background-color: linear-gradient(135deg,#66ccff, );
 }
 
 body {
     min-height: 100vh;
     font-family: Arial, Helvetica, sans-serif;
-    background: linear-gradient(135deg,#66ccff, );
-    color: var(--text-primary);
-    overflow: hidden;
+    background-color: #f4f4f6;
+    background-image: 
+        linear-gradient(135deg, #e1d4d0 0%, #cac1b6 65%, #cbb7b1 100%);
+    overflow: hidden; 
 }
 
 button,
@@ -85,12 +86,11 @@ textarea:focus-visible {
     display: flex;
     flex-direction: column;
     padding: 22px 16px;
-    backdrop-filter: blur(55px);
-    -webkit-backdrop-filter: blur(55px);
+    backdrop-filter: blur(8px);
     box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
-    background: rgba(106, 81, 81, 0.2);
-    border: 1px solid rgba(178, 159, 159, 0.3);
-    border-radius: 16px;
+    background-color: rgba(255, 255, 255, 0.062);
+    border: 1px solid rgba(178, 159, 159, 0.401);
+    font-family: poppins, sans-serif;
 }
 #sidebarToggle {
     background: transparent;
@@ -116,7 +116,7 @@ textarea:focus-visible {
     align-items: center;
     justify-content: center;
     border-radius: 13px;
-    background: linear-gradient(135deg, #6366f1, #0d9488);
+    background: linear-gradient(135deg, #4d4e85, #528682);
     color: white;
     font-size: 22px;
 }
@@ -140,7 +140,7 @@ textarea:focus-visible {
     padding: 13px;
     margin-bottom: 26px;
     border: none;
-    border-radius: 11px;
+    border-radius: 15px;
     background: transparent;
     color: black;
     font-size: 14px;
@@ -149,13 +149,15 @@ textarea:focus-visible {
 }
 
 .new-chat-button:hover {
-    background: lightslategray;
+    background: rgba(255, 255, 255, 0.268);
     transform: translateY(-1px);
-}
+    border-radius: 20px;
+    border: 1px rgba(178, 159, 159, 0.401);
+} 
 
 .sidebar-section {
     margin-bottom: 24px;
-}
+} 
 
 .sidebar-section h3 {
     margin: 0 8px 12px;
@@ -235,7 +237,7 @@ textarea:focus-visible {
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: var(--background);
+    background: transparent;
 }
 
 /* 5. CHAT HEADER */
@@ -247,7 +249,7 @@ textarea:focus-visible {
     align-items: center;
     justify-content: space-between;
     padding: 0 30px;
-    background: linear-gradient(135deg,#66ccff, );
+    background: linear-gradient(135deg,#000000, );
     border-bottom: 1px solid var(--border);
 }
 
@@ -545,26 +547,28 @@ textarea:focus-visible {
     color: var(--text-muted);
 }
 
-.send-button {
+#sendButton{
     width: 39px;
     height: 39px;
     min-width: 39px;
     display: flex;
     align-items: center;
     justify-content: center;
-    border: none;
+    border: 1px solid rgba(178, 159, 159, 0.174);
     border-radius: 11px;
-    background: var(--primary);
-    color: white;
+    background: rgba(195, 180, 180, 0.293);
+    backdrop-filter: blur(20px);
+    color: rgb(0, 0, 0);
     font-size: 17px;
     transition: 0.2s ease;
 }
 
-.send-button:hover {
-    background: var(--primary-dark);
+#sendButton:hover {
+    background: whitesmoke;
+    transform: translateY(-2px);
 }
 
-.send-button:disabled {
+#sendButton:disabled {
     opacity: 0.5;
     cursor: not-allowed;
 }
@@ -752,12 +756,12 @@ textarea:focus-visible {
     padding: 11px 10px;
     margin-bottom: 20px;
     border: 1px solid var(--border);
-    border-radius: 9px;
+    border-radius: 15px;
     outline: none;
     background: var(--background);
     color: black;
-    font-size: 11px;
-    transition: 0.2s ease;
+    font-size: 12px;
+    transition: 0.5s ease;
 }
 
 #searchInput:focus {
@@ -772,7 +776,7 @@ textarea:focus-visible {
 .sidebar > h4 {
     margin: 0 8px 12px;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 12px;
     letter-spacing: 1px;
 }
 
@@ -795,7 +799,12 @@ textarea:focus-visible {
 
 .history-item:hover,
 .history-item.active {
-    background: var(--primary-light);
+    background: rgba(255, 255, 255, 0.293);
+    border: 1px solid rgba(178, 159, 159, 0.401);
+    backdrop-filter: blur(10px);
+    
+    border-radius: 20px;
+    
 }
 
 .history-open {
@@ -813,7 +822,7 @@ textarea:focus-visible {
 }
 
 .history-item.active .history-open {
-    color: var(--primary);
+    color: black;
     font-weight: 650;
 }
 
